@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Print a label for a tmux session based on the Claude sessions running in it.
+
+Usage: tmux-agent-title <tmux-session-id> <tmux-session-name> <active-pane-id>
+
+Only Claude sessions with a non-auto-generated name are considered. The one in
+the active pane wins; otherwise the most recently updated one. Falls back to
+the tmux session name if there is none.
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+
+SESSIONS_DIR = pathlib.Path.home() / ".claude" / "sessions"
+
+
+def pane_ids(tmux_session: str) -> frozenset[str]:
+    out = subprocess.run(
+        ["tmux", "list-panes", "-s", "-t", tmux_session, "-F", "#{pane_id}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return frozenset(out.split())
+
+
+def main() -> None:
+    session_id, session_name, active_pane = sys.argv[1:4]
+    panes = pane_ids(session_id)
+    # Sort key: (is in the active pane, last updated).
+    best: tuple[bool, int, str] | None = None
+    for path in SESSIONS_DIR.glob("*.json"):
+        try:
+            info = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        # "tmux" looks like "16:@18.%37"; the pane id is the last component.
+        pane = str(info.get("tmux", "")).rpartition(".")[2]
+        name = info.get("name")
+        if pane not in panes or not name or info.get("nameSource") == "derived":
+            continue
+        candidate = (pane == active_pane, int(info.get("updatedAt", 0)), str(name))
+        best = max(best, candidate) if best else candidate
+    print(best[2] if best else session_name)
+
+
+if __name__ == "__main__":
+    main()
