@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
-"""Print a label for a tmux session based on the Claude sessions running in it.
+"""Print a label for a tmux session based on the Claude/Codex sessions in it.
 
 Usage: tmux-agent-title <tmux-session-id> <tmux-session-name> <active-pane-id>
 
-Only Claude sessions with a non-auto-generated name are considered. The one in
-the active pane wins; otherwise the most recently updated one. Falls back to
-the tmux session name if there is none.
+Claude sessions with an auto-generated name are ignored. Of the remaining
+Claude and Codex sessions running in panes of the tmux session, the one in the
+active pane wins; otherwise the most recently updated one. Falls back to the
+tmux session name if there is none.
+
+Claude records its tmux pane in ~/.claude/sessions/*.json. Codex does not, so
+running `codex` processes are matched to panes via their TMUX_PANE environment
+variable, and to threads via the thread-writer lock files they hold open.
 """
 
+import datetime
 import json
 import pathlib
 import subprocess
 import sys
+from collections.abc import Iterator, Mapping
 
-SESSIONS_DIR = pathlib.Path.home() / ".claude" / "sessions"
+CLAUDE_SESSIONS_DIR = pathlib.Path.home() / ".claude" / "sessions"
+CODEX_DIR = pathlib.Path.home() / ".codex"
+PROC = pathlib.Path("/proc")
 
 
 def pane_ids(tmux_session: str) -> frozenset[str]:
@@ -26,23 +35,90 @@ def pane_ids(tmux_session: str) -> frozenset[str]:
     return frozenset(out.split())
 
 
+# Each candidate is (pane id, last updated in ms since the epoch, name).
+type Candidate = tuple[str, int, str]
+
+
+def claude_candidates() -> Iterator[Candidate]:
+    for path in CLAUDE_SESSIONS_DIR.glob("*.json"):
+        try:
+            info = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        name = info.get("name")
+        if not name or info.get("nameSource") == "derived":
+            continue
+        # "tmux" looks like "16:@18.%37"; the pane id is the last component.
+        pane = str(info.get("tmux", "")).rpartition(".")[2]
+        yield pane, int(info.get("updatedAt", 0)), str(name)
+
+
+def codex_thread_names() -> Mapping[str, tuple[int, str]]:
+    """Map thread id -> (updated_at in ms, thread name); the last entry wins."""
+    names: dict[str, tuple[int, str]] = {}
+    try:
+        lines = (CODEX_DIR / "session_index.jsonl").read_text().splitlines()
+    except OSError:
+        return names
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            # Python's fromisoformat() only handles up to microseconds.
+            stamp = entry["updated_at"].removesuffix("Z")[:26]
+            updated = datetime.datetime.fromisoformat(stamp + "+00:00")
+            names[entry["id"]] = (
+                int(updated.timestamp() * 1000),
+                entry["thread_name"],
+            )
+        except (ValueError, KeyError, TypeError):
+            continue
+    return names
+
+
+def codex_processes() -> Iterator[tuple[pathlib.Path, str]]:
+    """Yield (/proc/<pid>, tmux pane) for each interactive codex process."""
+    for proc in PROC.glob("[0-9]*"):
+        try:
+            if (proc / "comm").read_text().strip() != "codex":
+                continue
+            argv = (proc / "cmdline").read_bytes().split(b"\0")
+            if b"app-server" in argv:
+                continue
+            for var in (proc / "environ").read_bytes().split(b"\0"):
+                if var.startswith(b"TMUX_PANE="):
+                    yield proc, var.removeprefix(b"TMUX_PANE=").decode()
+        except OSError:
+            continue
+
+
+def codex_candidates() -> Iterator[Candidate]:
+    names = codex_thread_names()
+    for proc, pane in codex_processes():
+        locks = set[str]()
+        try:
+            for fd in (proc / "fd").iterdir():
+                target = fd.readlink()
+                if target.parent.name == "thread-writer-locks":
+                    locks.add(target.stem)
+        except OSError:
+            continue
+        # A process may also hold subagent threads (e.g. "Guardian review").
+        # Thread ids are UUIDv7, so the smallest is the oldest: the main one.
+        main = min(locks & names.keys(), default=None)
+        if main is not None:
+            updated, name = names[main]
+            yield pane, updated, name
+
+
 def main() -> None:
     session_id, session_name, active_pane = sys.argv[1:4]
     panes = pane_ids(session_id)
     # Sort key: (is in the active pane, last updated).
     best: tuple[bool, int, str] | None = None
-    for path in SESSIONS_DIR.glob("*.json"):
-        try:
-            info = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        # "tmux" looks like "16:@18.%37"; the pane id is the last component.
-        pane = str(info.get("tmux", "")).rpartition(".")[2]
-        name = info.get("name")
-        if pane not in panes or not name or info.get("nameSource") == "derived":
-            continue
-        candidate = (pane == active_pane, int(info.get("updatedAt", 0)), str(name))
-        best = max(best, candidate) if best else candidate
+    for pane, updated, name in (*claude_candidates(), *codex_candidates()):
+        if pane in panes:
+            candidate = (pane == active_pane, updated, name)
+            best = max(best, candidate) if best else candidate
     print(best[2] if best else session_name)
 
 
