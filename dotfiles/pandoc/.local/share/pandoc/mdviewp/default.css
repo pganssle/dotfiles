@@ -1,0 +1,91 @@
+/* mdviewp default theme: compact sans, accent rail, striped tables.
+ * Code colours follow the pg-monokai vim scheme (dark) and a darkened
+ * variant of it for light mode. */
+:root {
+  --page-width: 80em;
+  --bg: #f7f8f9; --fg: #1a1d21; --muted: #5d6670; --surface: #ffffff;
+  --rule: #dde1e5; --rule-soft: #e8ebee; --zebra: #f4f6f8;
+  --accent: #008577; --accent-hover: #00a08f; --accent-soft: #e3f2f1;
+  --code-bg: #eceff2;
+  --pre-bg: #f6f7f9; --pre-fg: #24262e; --pre-border: #e1e4e8;
+  --tk-kw: #c62828; --tk-st: #a85d00; --tk-co: #7a7000; --tk-num: #1f68cc;
+  --tk-fn: #23820f; --tk-bu: #12808c; --tk-va: #4f6670;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171a; --fg: #dde2e7; --muted: #8d96a0; --surface: #1a1e22;
+    --rule: #2c3238; --rule-soft: #262b31; --zebra: #20252a;
+    --accent: #3ee0d0; --accent-hover: #7af0e4; --accent-soft: #17302f;
+    --code-bg: #262c32;
+    --pre-bg: #21222b; --pre-fg: #f8f8f2; --pre-border: #2c2e39;
+    --tk-kw: #dc3434; --tk-st: #f8c018; --tk-co: #ecec00; --tk-num: #3187f0;
+    --tk-fn: #38c120; --tk-bu: #5eb9c4; --tk-va: #aabcc1;
+  }
+}
+
+html { background: var(--bg); color: var(--fg); }
+body {
+  font-family: Inter, "Noto Sans", Cantarell, "DejaVu Sans", system-ui, sans-serif;
+  font-size: 15.5px; line-height: 1.6;
+  max-width: var(--page-width); margin: 2rem auto; padding: 2.5rem 2.5rem 4rem;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+}
+@media (max-width: 82em) {
+  body { margin: 0; border: 0; border-radius: 0; padding: 1.5rem 1rem 3rem; }
+}
+
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.8em 0 0.6em; }
+h1 { font-size: 1.9em; font-weight: 700; margin-top: 0; letter-spacing: -0.02em; }
+h2 { font-size: 1.35em; font-weight: 650; padding-left: 0.6em; border-left: 3px solid var(--accent); }
+h3 { font-size: 1em; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+h4 { font-size: 1em; font-weight: 650; }
+p, ul, ol, dl, blockquote, table, pre { margin: 0 0 1em; }
+
+a { color: var(--accent); font-weight: 600; text-decoration: none; }
+a:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 0.2em; }
+hr { border: 0; border-top: 1px dashed var(--rule); margin: 2em 0; }
+
+blockquote {
+  margin: 0 0 1em; padding: 0.7em 1em; border-radius: 6px;
+  background: var(--accent-soft); border-left: 3px solid var(--accent);
+}
+blockquote p { margin: 0.2em 0; }
+
+code, pre { font-family: "Source Code Pro", "Noto Sans Mono", "DejaVu Sans Mono", monospace; font-size: 0.88em; }
+:not(pre) > code { background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; }
+pre {
+  background: var(--pre-bg); color: var(--pre-fg); border: 1px solid var(--pre-border);
+  padding: 1em 1.2em; border-radius: 6px; overflow-x: auto; line-height: 1.5;
+}
+pre code { font-size: 1em; }
+
+table { border-collapse: collapse; width: 100%; font-size: 0.93em; }
+th {
+  text-align: left; font-weight: 650; font-size: 0.85em; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 2px solid var(--rule);
+}
+th, td { padding: 0.5em 0.7em; }
+th + th, td + td { border-left: 1px solid var(--rule-soft); }
+tbody tr:nth-child(even) { background: var(--zebra); }
+tbody tr:last-child { border-bottom: 1px solid var(--rule); }
+td code, td math { white-space: nowrap; }
+
+ul.task-list { list-style: none; padding-left: 1.2em; }
+ul.task-list input { accent-color: var(--accent); margin-right: 0.4em; }
+dt { font-weight: 650; }
+dd { margin-left: 1.5em; }
+math { font-family: "DejaVu Math TeX Gyre", "Latin Modern Math", "STIX Two Math", math; }
+math[display="block"] { margin: 1em 0; overflow-x: auto; }
+.footnotes { font-size: 0.875em; color: var(--muted); }
+.footnotes a { font-weight: normal; }
+
+/* Syntax highlighting: reset pandoc's built-in colours, then map token classes. */
+code span[class] { color: inherit; font-weight: inherit; font-style: normal; }
+code span.kw, code span.cf, code span.im, code span.op { color: var(--tk-kw); }
+code span.st, code span.ch, code span.ss, code span.vs, code span.sc { color: var(--tk-st); }
+code span.co, code span.do, code span.an, code span.cv, code span.in { color: var(--tk-co); }
+code span.dv, code span.fl, code span.bn, code span.dc { color: var(--tk-num); }
+code span.fu, code span.at { color: var(--tk-fn); }
+code span.bu, code span.dt, code span.cn, code span.ex { color: var(--tk-bu); font-weight: bold; }
+code span.va { color: var(--tk-va); }
+code span.al, code span.er { color: var(--tk-kw); font-weight: bold; }

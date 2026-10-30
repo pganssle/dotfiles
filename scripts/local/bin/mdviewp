@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Render Markdown files to standalone HTML with pandoc and open them in the
+# browser. Everything (CSS, images, MathML) is embedded, so it works offline.
+#
+# Themes live in ${XDG_DATA_HOME}/pandoc/mdviewp/<theme>.css.
+
+set -euo pipefail
+
+usage() {
+    echo "Usage: $(basename "$0") [--paper | --h4x0r] FILE [FILE ...]"
+}
+
+theme="default"
+files=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --paper) theme="paper";;
+        --h4x0r) theme="h4x0r";;
+        -h|--help) usage; exit 0;;
+        --) shift; files+=("$@"); break;;
+        -*) echo "Unknown option: $1" >&2; usage >&2; exit 2;;
+        *) files+=("$1");;
+    esac
+    shift
+done
+
+if [[ ${#files[@]} -eq 0 ]]; then
+    usage >&2
+    exit 2
+fi
+
+data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/pandoc"
+out_dir="${XDG_RUNTIME_DIR:-/tmp}/mdviewp"
+mkdir -p "${out_dir}"
+
+for file in "${files[@]}"; do
+    name="$(basename -- "${file}")"
+    name="${name%.*}"
+    out="${out_dir}/${name}.html"
+
+    # --resource-path makes relative image links resolve next to the source
+    pandoc --data-dir="${data_dir}" --defaults=mdviewp \
+        --css="${data_dir}/mdviewp/${theme}.css" \
+        --resource-path="$(dirname -- "${file}")" \
+        --metadata=pagetitle="${name}" \
+        --output="${out}" -- "${file}"
+
+    setsid --fork xdg-open "${out}" >/dev/null 2>&1
+done

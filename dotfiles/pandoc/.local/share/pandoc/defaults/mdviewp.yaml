@@ -1,0 +1,6 @@
+# Shared pandoc defaults for mdviewp: a standalone HTML page that renders
+# offline. The theme stylesheet is passed on the command line.
+standalone: true
+embed-resources: true
+html-math-method:
+  method: mathml

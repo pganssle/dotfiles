@@ -1,0 +1,133 @@
+/* mdviewp --h4x0r: retro terminal.
+ * Dark: green-phosphor CRT. Light: line-printer output on green-bar paper. */
+@font-face { font-family: "PxPlus IBM VGA 9x16"; src: url("fonts/PxPlus_IBM_VGA_9x16.ttf"); }
+:root {
+  --page-width: 120ch;
+  --mono: "PxPlus IBM VGA 9x16", "DejaVu Sans Mono", monospace;
+  --font-size: 16px;  /* the VGA font is pixel-exact at multiples of 16px */
+
+  /* Light: fanfold green-bar printout */
+  --bg: #e9e7dc; --paper: #f7f6ee; --band: #e1edd6; --hole: #d9d6c8; --perf: #c4c0ae;
+  --fg: #1d2620; --bright: #000000; --dim: #56665a; --faint: #c9d3c0;
+  --code-bg: rgb(0 0 0 / 0.04); --link: #0a6630; --link-hover-fg: #f7f6ee;
+  --tk-st: #8a4b00; --tk-num: #00607a; --tk-err: #b3261e;
+  --glow: none; --link-glow: none; --scanlines: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #030a05; --paper: transparent; --band: transparent;
+    --fg: #4ef07a; --bright: #c8ffd6; --dim: #35b75a; --faint: #12391d;
+    --code-bg: #0b2213; --link: #ffb641; --link-hover-fg: #030a05;
+    --tk-st: #ffb641; --tk-num: #45e6e6; --tk-err: #ff5f56;
+    --glow: 0 0 4px rgb(78 240 122 / 0.35); --link-glow: 0 0 4px rgb(255 182 65 / 0.35);
+    --scanlines: repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / 0.12) 2px 3px);
+  }
+  html { background-image: radial-gradient(ellipse at center, #062010 0%, #030a05 75%); background-attachment: fixed; }
+  body::before, body::after { display: none; }
+}
+
+html { background-color: var(--bg); color: var(--fg); }
+/* Scanlines (dark only); headings sit above them to stay crisp. */
+html::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 10;
+  background: var(--scanlines);
+}
+h1, h2, h3, h4, th { position: relative; z-index: 11; }
+
+body {
+  --feed: 2.25rem;  /* width of the tractor-feed strips */
+  position: relative;
+  font-family: var(--mono); font-size: var(--font-size); line-height: 1.5;
+  max-width: var(--page-width); margin: 0 auto; padding: 2.5rem calc(var(--feed) + 3ch) 5rem;
+  background: repeating-linear-gradient(to bottom, var(--paper) 0 4.5em, var(--band) 4.5em 9em);
+  text-shadow: var(--glow);
+}
+/* Tractor-feed holes and perforations down both edges of the paper. */
+body::before, body::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: var(--feed);
+  background: var(--paper) radial-gradient(circle, var(--hole) 0.32rem, transparent 0.36rem) center top / var(--feed) 1.5rem repeat-y;
+}
+body::before { left: 0; border-right: 1px dashed var(--perf); }
+body::after { right: 0; border-left: 1px dashed var(--perf); }
+@media (max-width: 40rem) {
+  body { --feed: 0px; padding-inline: 1ch; }
+  body::before, body::after { display: none; }
+}
+::selection { background: var(--fg); color: var(--bg); text-shadow: none; }
+
+h1, h2, h3, h4 { font-weight: bold; line-height: 1.2; margin: 2em 0 0.7em; text-shadow: none; }
+h1 { font-size: 2em; color: var(--bright); margin-top: 0; }
+h1::before { content: "> "; color: var(--dim); }
+h1::after { content: "\2588"; color: var(--fg); margin-left: 0.15em; animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { h1::after { animation: none; } }
+h2 {
+  font-size: 1em; color: var(--bg); background: var(--fg);
+  padding: 0.2em 1ch; text-transform: uppercase; letter-spacing: 0.08em;
+}
+h3 { font-size: 1em; color: var(--bright); }
+h3::before { content: "### "; color: var(--dim); }
+h4 { font-size: 1em; color: var(--dim); }
+h4::before { content: "#### "; }
+
+p, ul, ol, dl, blockquote, table, pre { margin: 0 0 1.1em; }
+strong { color: var(--bright); }
+em { color: var(--bright); font-style: normal; text-decoration: underline dotted; text-underline-offset: 0.2em; }
+
+a { color: var(--link); font-weight: bold; text-decoration: none; text-shadow: var(--link-glow); }
+a::before { content: "["; color: var(--dim); font-weight: normal; }
+a::after { content: "]"; color: var(--dim); font-weight: normal; }
+a:hover { background: var(--link); color: var(--link-hover-fg); text-shadow: none; }
+.footnote-ref::before, .footnote-ref::after,
+.footnote-back::before, .footnote-back::after,
+pre a::before, pre a::after { content: none; }
+/* pandoc wraps each code line in an empty anchor */
+pre a { color: inherit; font-weight: inherit; text-shadow: inherit; }
+
+hr { border: 0; margin: 2em 0; overflow: hidden; white-space: nowrap; color: var(--dim); }
+hr::after { content: "========================================================================================================================================================================"; }
+
+ul { list-style: none; padding-left: 2ch; }
+ul > li::before { content: "- "; color: var(--dim); margin-left: -2ch; }
+ul.task-list > li::before { content: none; }
+ul.task-list input { accent-color: var(--fg); margin: 0 1ch 0 0; }
+ol { padding-left: 4ch; }
+ol > li::marker { color: var(--dim); }
+
+blockquote { margin-left: 0; padding: 0 0 0 2ch; border-left: 2px dashed var(--dim); color: var(--dim); }
+blockquote strong { color: var(--fg); }
+
+code, pre { font-family: var(--mono); font-size: 1em; }
+:not(pre) > code { color: var(--bright); background: var(--code-bg); padding: 0 0.4ch; }
+pre {
+  background: var(--code-bg); border: 1px dashed var(--dim); border-left: 3px solid var(--dim);
+  padding: 1em 2ch; overflow-x: auto; line-height: 1.4;
+}
+
+table { border-collapse: collapse; width: 100%; border: 1px solid var(--dim); }
+th {
+  text-align: left; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--bg); background: var(--fg); text-shadow: none;
+}
+th, td { padding: 0.35em 1ch; }
+th + th, td + td { border-left: 1px solid var(--faint); }
+tbody tr:nth-child(even) { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+
+dt { color: var(--bright); font-weight: bold; }
+dd { margin-left: 4ch; }
+math { font-family: "DejaVu Math TeX Gyre", "Latin Modern Math", math; color: var(--bright); }
+math[display="block"] { margin: 1em 0; overflow-x: auto; }
+.footnotes { color: var(--dim); }
+.footnotes hr::after { content: "--------------------"; }
+mark { background: var(--link); color: var(--link-hover-fg); }
+
+/* Syntax highlighting: an ANSI-terminal palette. */
+code span[class] { color: inherit; font-weight: inherit; font-style: normal; }
+code span.kw, code span.cf, code span.im { color: var(--bright); font-weight: bold; }
+code span.op { color: var(--bright); }
+code span.st, code span.ch, code span.ss, code span.vs, code span.sc { color: var(--tk-st); }
+code span.co, code span.do, code span.an, code span.cv, code span.in { color: var(--dim); }
+code span.dv, code span.fl, code span.bn, code span.dc, code span.cn,
+code span.bu, code span.dt, code span.ex { color: var(--tk-num); }
+code span.fu, code span.at { text-decoration: underline; text-underline-offset: 0.2em; }
+code span.al, code span.er { color: var(--tk-err); font-weight: bold; }

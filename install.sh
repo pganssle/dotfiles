@@ -8,12 +8,16 @@ vim
 emacs
 tmux
 x11
+pandoc
 )
 
 # Create ~/.vim so it doesn't end up as a symlink
 if [ ! -d "${HOME}/.vim" ]; then
     mkdir ~/.vim
 fi
+
+# Same for the pandoc data directory, which pandoc may also write to
+mkdir -p ~/.local/share/pandoc
 
 for pkg in "${PACKAGES[@]}"; do
     stow --adopt -d dotfiles -t ~ ${pkg}

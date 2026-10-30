@@ -1,0 +1,57 @@
+/* mdviewp --paper: serif, warm, book-like */
+:root {
+  --page-width: 60em;
+  --bg: #fbfaf6; --fg: #1d1b18; --muted: #6b655c; --rule: #d9d3c7;
+  --accent: #9a3b1b; --code-bg: #f2efe7; --mark: #fff3c4;
+  --tk-kw: #8a2b5a; --tk-st: #3d6b21; --tk-co: #8a8275; --tk-num: #9a3b1b;
+  --tk-fn: #1f5a8a; --tk-ty: #6a4c9c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1a17; --fg: #e6e1d6; --muted: #9b948a; --rule: #3a362f;
+    --accent: #e08a5e; --code-bg: #24221e; --mark: #4a3f1a;
+    --tk-kw: #e391b8; --tk-st: #a6c98a; --tk-co: #7d766c; --tk-num: #e8a07a;
+    --tk-fn: #8ab8e0; --tk-ty: #c4a8ea;
+  }
+}
+html { background: var(--bg); color: var(--fg); }
+body {
+  font-family: "Noto Serif", Charter, "Bitstream Charter", Georgia, "DejaVu Serif", serif;
+  font-size: 18px; line-height: 1.6; max-width: var(--page-width); margin: 0 auto; padding: 3rem 1.25rem 5rem;
+  font-kerning: normal; hyphens: auto; text-rendering: optimizeLegibility;
+}
+h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; margin: 2.2em 0 0.6em; }
+h1 { font-size: 2.1em; font-weight: 500; margin-top: 0.5em; letter-spacing: -0.01em; }
+h2 { font-size: 1.5em; font-weight: 500; }
+h3 { font-size: 1.2em; font-style: italic; font-weight: 500; }
+p, ul, ol, dl, blockquote, table, pre { margin: 0 0 1.1em; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+strong { font-weight: 700; }
+hr { border: 0; text-align: center; margin: 2.5em 0; }
+hr::after { content: "⁂"; color: var(--muted); font-size: 1.2em; }
+blockquote { margin-left: 0; padding: 0 0 0 1.2em; border-left: 2px solid var(--rule); color: var(--muted); font-style: italic; }
+code, pre { font-family: "Source Code Pro", "Noto Sans Mono", "DejaVu Sans Mono", monospace; font-size: 0.82em; }
+:not(pre) > code { background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 3px; }
+pre { background: var(--code-bg); padding: 1em 1.2em; border-radius: 4px; overflow-x: auto; line-height: 1.45; }
+pre code { font-size: 1em; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92em; border-top: 1.5px solid var(--fg); border-bottom: 1.5px solid var(--fg); }
+thead th { text-align: left; border-bottom: 1px solid var(--fg); font-weight: 600; }
+th, td { padding: 0.4em 0.75em; }
+ul.task-list { list-style: none; padding-left: 1.2em; }
+dt { font-weight: 700; }
+dd { margin-left: 1.5em; }
+math { font-family: "DejaVu Math TeX Gyre", "Latin Modern Math", "STIX Two Math", math; font-size: 1.05em; }
+math[display="block"] { margin: 1em 0; overflow-x: auto; }
+.footnotes { font-size: 0.88em; color: var(--muted); }
+.footnotes hr::after { content: none; }
+.footnotes hr { border-top: 1px solid var(--rule); width: 30%; margin: 3em 0 1em; }
+mark { background: var(--mark); color: inherit; }
+
+code span[class] { color: inherit; font-weight: inherit; font-style: normal; }
+code span.kw, code span.cf, code span.im { color: var(--tk-kw); }
+code span.st, code span.ch, code span.ss, code span.vs, code span.sc { color: var(--tk-st); }
+code span.co, code span.do, code span.an, code span.cv, code span.in { color: var(--tk-co); font-style: italic; }
+code span.dv, code span.fl, code span.bn, code span.cn { color: var(--tk-num); }
+code span.fu, code span.bu { color: var(--tk-fn); }
+code span.dt, code span.at { color: var(--tk-ty); }
+code span.al, code span.er { color: var(--tk-kw); font-weight: bold; }
