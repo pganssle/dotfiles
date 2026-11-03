@@ -8,6 +8,7 @@ include "%L"
 <Multi_key> <asciitilde> <asciitilde>       : "≈"       U2248   # ALMOST EQUAL TO
 <Multi_key> <equal> <asciitilde>            : "≅"       U2245   # APPROXIMATELY EQUAL TO
 <Multi_key> <8> <c>                         : "∝"       U221D   # PROPORTIONAL TO
+<Multi_key> <minus> <plus>                  : "∓"       U2213   # MINUS-OR-PLUS SIGN (overrides default ±)
 
 # Symbols
 <Multi_key> <asciicircum> <t> : "†"
