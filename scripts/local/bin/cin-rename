@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Rename the current Cinnamon workspace.
+#
+# Usage: cin-rename NEW_NAME...
+#
+# Requires Cinnamon, gsettings and xdotool.
+
+set -euo pipefail
+
+if [[ $# -eq 0 ]]; then
+    echo "Usage: ${0##*/} NEW_NAME" >&2
+    exit 2
+fi
+
+if ! command -v cinnamon >/dev/null 2>&1; then
+    echo "Cinnamon does not appear to be installed." >&2
+    exit 1
+fi
+
+schema=org.cinnamon.desktop.wm.preferences
+key=workspace-names
+
+idx=$(xdotool get_desktop)
+current=$(gsettings get "$schema" "$key")
+
+# The current value looks like "['', 'foo']" (or "@as []" if empty). Split it
+# into its quoted elements, keeping each one verbatim so that existing names
+# are never re-escaped.
+element_re="^[[:space:]]*,?[[:space:]]*('([^'\\]|\\\\.)*'|\"([^\"\\]|\\\\.)*\")"
+rest=${current#@as }
+rest=${rest#\[}
+names=()
+while [[ $rest =~ $element_re ]]; do
+    names+=("${BASH_REMATCH[1]}")
+    rest=${rest:${#BASH_REMATCH[0]}}
+done
+
+# Workspaces past the end of the list have no name yet.
+while (( ${#names[@]} <= idx )); do
+    names+=("''")
+done
+
+new="$*"
+new=${new//\\/\\\\}
+new=${new//\'/\\\'}
+names[idx]="'$new'"
+
+printf -v joined '%s, ' "${names[@]}"
+gsettings set "$schema" "$key" "[${joined%, }]"

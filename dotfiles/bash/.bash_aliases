@@ -148,6 +148,7 @@ alias ,connect_socks="connect_socks"
 
 # Aliases for longer scripts
 alias ,git-walk-diffs="git-walk-diffs"
+alias ,cin-rename="cin-rename"
 alias ,mdviewp="mdviewp"
 alias ,mdviewpc="mdviewp --copy"
 
