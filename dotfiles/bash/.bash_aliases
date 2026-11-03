@@ -73,6 +73,10 @@ alias ,pgetclip='pgetclip'
 alias aurman-update="aurman --sync --refresh --sysupgrade --noconfirm --noedit"
 alias ,aurman-update="aurman-update"
 
+# Update all paru packages without confirmation
+alias paru-update="paru --sync --refresh --sysupgrade --noconfirm --skipreview"
+alias ,paru-update="paru-update"
+
 # Copy the full path of a directory to the clipboard
 copypath() {
     readlink -m ${1:-.} | head -c -1 | setclip
