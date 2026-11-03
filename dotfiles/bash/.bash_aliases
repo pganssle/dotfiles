@@ -149,6 +149,7 @@ alias ,connect_socks="connect_socks"
 # Aliases for longer scripts
 alias ,git-walk-diffs="git-walk-diffs"
 alias ,mdviewp="mdviewp"
+alias ,mdviewpc="mdviewp --copy"
 
 # Install an optimized python with pyenv
 python_opts="--enable-shared --enable-optimizations "

@@ -8,15 +8,33 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $(basename "$0") [--paper | --h4x0r] FILE [FILE ...]"
+    echo "Usage: $(basename "$0") [--paper | --h4x0r] [-c | --copy] FILE [FILE ...]"
+    echo
+    echo "  -c, --copy  Put the rendered files on the clipboard (as a file manager"
+    echo "              would) instead of opening them, e.g. to paste into Signal."
+}
+
+# Percent-encode a path for use in a file:// URI, byte by byte
+uri_encode() {
+    local LC_ALL=C path="$1" encoded="" c i
+    for (( i = 0; i < ${#path}; i++ )); do
+        c="${path:i:1}"
+        case "${c}" in
+            [a-zA-Z0-9/._~-]) encoded+="${c}";;
+            *) encoded+="$(printf '%%%02X' "'${c}")";;
+        esac
+    done
+    echo "${encoded}"
 }
 
 theme="default"
+copy=""
 files=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --paper) theme="paper";;
         --h4x0r) theme="h4x0r";;
+        -c|--copy) copy=true;;
         -h|--help) usage; exit 0;;
         --) shift; files+=("$@"); break;;
         -*) echo "Unknown option: $1" >&2; usage >&2; exit 2;;
@@ -34,6 +52,7 @@ data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/pandoc"
 out_dir="${XDG_RUNTIME_DIR:-/tmp}/mdviewp"
 mkdir -p "${out_dir}"
 
+uris=""
 for file in "${files[@]}"; do
     name="$(basename -- "${file}")"
     name="${name%.*}"
@@ -44,7 +63,21 @@ for file in "${files[@]}"; do
         --css="${data_dir}/mdviewp/${theme}.css" \
         --resource-path="$(dirname -- "${file}")" \
         --metadata=pagetitle="${name}" \
+        --metadata=mdviewp-theme="${theme}" \
         --output="${out}" -- "${file}"
 
-    setsid --fork xdg-open "${out}" >/dev/null 2>&1
+    if [[ -n "${copy}" ]]; then
+        uris+="file://$(uri_encode "${out}")"$'\r\n'
+    else
+        setsid --fork xdg-open "${out}" >/dev/null 2>&1
+    fi
 done
+
+if [[ -n "${copy}" ]]; then
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        printf '%s' "${uris}" | wl-copy --type text/uri-list
+    else
+        printf '%s' "${uris}" | xclip -selection clipboard -t text/uri-list >/dev/null 2>&1
+    fi
+    echo "Copied ${#files[@]} file(s) to the clipboard."
+fi

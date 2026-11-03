@@ -1,0 +1,5 @@
+{"theme": "base", "themeVariables": {"darkMode": true,
+  "fontFamily": "Inter, \"Noto Sans\", Cantarell, \"DejaVu Sans\", sans-serif", "fontSize": "14px",
+  "primaryColor": "#17302f", "primaryBorderColor": "#3ee0d0", "primaryTextColor": "#dde2e7",
+  "secondaryColor": "#20252a", "tertiaryColor": "#1a1e22",
+  "lineColor": "#8d96a0", "textColor": "#dde2e7", "edgeLabelBackground": "#1a1e22"}}

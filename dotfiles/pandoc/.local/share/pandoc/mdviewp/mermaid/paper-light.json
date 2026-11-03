@@ -1,0 +1,5 @@
+{"theme": "base", "themeVariables": {
+  "fontFamily": "\"Noto Serif\", Charter, Georgia, serif", "fontSize": "15px",
+  "primaryColor": "#f2efe7", "primaryBorderColor": "#9a3b1b", "primaryTextColor": "#1d1b18",
+  "secondaryColor": "#f2efe7", "tertiaryColor": "#fbfaf6",
+  "lineColor": "#6b655c", "textColor": "#1d1b18", "edgeLabelBackground": "#fbfaf6"}}

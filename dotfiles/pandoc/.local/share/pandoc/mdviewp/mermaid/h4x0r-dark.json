@@ -1,0 +1,5 @@
+{"theme": "base", "themeVariables": {"darkMode": true,
+  "fontFamily": "\"PxPlus IBM VGA 9x16\", \"DejaVu Sans Mono\", monospace", "fontSize": "16px",
+  "primaryColor": "#030a05", "primaryBorderColor": "#4ef07a", "primaryTextColor": "#4ef07a",
+  "secondaryColor": "#0b2213", "tertiaryColor": "#030a05",
+  "lineColor": "#35b75a", "textColor": "#4ef07a", "edgeLabelBackground": "#030a05"}}

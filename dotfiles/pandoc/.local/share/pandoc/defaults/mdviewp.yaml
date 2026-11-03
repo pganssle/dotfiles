@@ -4,3 +4,5 @@ standalone: true
 embed-resources: true
 html-math-method:
   method: mathml
+filters:
+  - mdviewp-mermaid.lua
