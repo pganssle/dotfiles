@@ -1,0 +1,955 @@
+#!/usr/bin/python3
+"""Map the drawing tablet to one monitor (or half of one) and set up its buttons.
+
+The tablet's active area is small, so mapping it to the whole multi-monitor
+desktop squashes everything; instead it is mapped to a single monitor, or the
+left or right half of one, in landscape or portrait orientation. Whenever the
+mapping changes, the mapped area gets a coloured border and a label for a
+moment so you can see where the pen will land.
+
+The tablet area or the screen area is trimmed so that the pen keeps the right
+aspect ratio (circles stay circles); see ``fit`` in the config file.
+
+Usage:
+    tablet-screen [next]     # map to the next monitor, left to right
+    tablet-screen prev       # map to the previous monitor
+    tablet-screen left       # left half of the monitor; again for the whole one
+    tablet-screen right      # right half of the monitor; again for the whole one
+    tablet-screen rotate     # switch between landscape and portrait
+    tablet-screen portrait   # (or landscape) switch to that orientation
+    tablet-screen show       # flash the area that has the tablet (changes nothing)
+    tablet-screen reapply    # re-apply the config and saved mapping
+    tablet-screen all        # map to the whole desktop
+    tablet-screen OUTPUT     # map to a specific output, e.g. DP-8
+
+The keyboard shortcuts and the tablet's button mappings come from
+~/.config/tablet-screen/config.toml. Every command applies the button mappings
+(they are lost when the tablet is replugged), and ``reapply`` also installs the
+shortcuts as Cinnamon custom keybindings.
+
+When the tablet is plugged in, a udev rule starts a user service that runs
+``tablet-screen reapply --wait 10 --quiet``, and the same command runs at
+login. See ~/.org/computer/tablet.org.
+
+Requires xf86-input-wacom (for xsetwacom) and Tk (for the indicator).
+"""
+
+import argparse
+import ast
+import dataclasses
+import datetime
+import enum
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import time
+import tkinter
+import tomllib
+from collections.abc import Iterable, Mapping, Sequence
+
+ALL_OUTPUTS = "all"
+
+TOOL_TYPES = frozenset({"STYLUS", "ERASER", "CURSOR", "TOUCH"})
+OSD_COLOUR = "#ff8c00"
+OSD_TEXT_COLOUR = "#1a1a1a"
+OSD_BORDER = 10
+OSD_DURATION_MS = 1500
+# After a hotplugged tablet appears, how long to let Cinnamon's settings daemon
+# apply its own mapping before applying ours again.
+HOTPLUG_SETTLE = datetime.timedelta(seconds=1.5)
+
+POSITION_NAMES: Mapping[int, Sequence[str]] = {
+    1: ("",),
+    2: ("Left", "Right"),
+    3: ("Left", "Middle", "Right"),
+}
+UNHELPFUL_EDID_NAMES = frozenset({"Non-PnP", ""})
+
+MONITOR_RE = re.compile(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)\s+(\S+)$")
+XSETWACOM_DEVICE_RE = re.compile(r"\sid:\s*(\d+)\s+type:\s*(\w+)")
+
+CINNAMON_KEYBINDINGS_SCHEMA = "org.cinnamon.desktop.keybindings"
+CINNAMON_CUSTOM_DIR = "/org/cinnamon/desktop/keybindings/custom-keybindings/"
+SHORTCUT_NAME_PREFIX = "Tablet: "
+RAW_ACTION_PREFIX = "xsetwacom:"
+# Spare keys that buttons send to run a tablet-screen command, via a Cinnamon
+# keybinding. A single key with no modifiers, because modifiers sent by the
+# pad (e.g. Super+Alt+R) sometimes stayed held down afterwards, which turns
+# every pen stroke in Rnote into Alt+drag. These are in the default keymap but
+# not on any real keyboard here.
+BUTTON_KEYS = ("XF86Launch5", "XF86Launch6", "XF86Launch7", "XF86Launch8", "XF86Launch9")
+
+MODIFIERS: Mapping[str, tuple[str, str]] = {
+    # config spelling -> (xsetwacom key name, Cinnamon accelerator)
+    "ctrl": ("ctrl", "<Control>"),
+    "control": ("ctrl", "<Control>"),
+    "alt": ("alt", "<Alt>"),
+    "shift": ("shift", "<Shift>"),
+    "super": ("super", "<Super>"),
+    "win": ("super", "<Super>"),
+}
+
+
+class Command(enum.StrEnum):
+    NEXT = "next"
+    PREV = "prev"
+    LEFT = "left"
+    RIGHT = "right"
+    ROTATE = "rotate"
+    PORTRAIT = "portrait"
+    LANDSCAPE = "landscape"
+    SHOW = "show"
+    REAPPLY = "reapply"
+    ALL = "all"
+
+
+COMMAND_DESCRIPTIONS: Mapping[Command, str] = {
+    Command.NEXT: "next monitor",
+    Command.PREV: "previous monitor",
+    Command.LEFT: "left half of monitor",
+    Command.RIGHT: "right half of monitor",
+    Command.ROTATE: "switch landscape/portrait",
+    Command.PORTRAIT: "portrait",
+    Command.LANDSCAPE: "landscape",
+    Command.SHOW: "show mapped area",
+    Command.REAPPLY: "re-apply mapping",
+    Command.ALL: "whole desktop",
+}
+
+
+class Region(enum.StrEnum):
+    FULL = "full"
+    LEFT = "left"
+    RIGHT = "right"
+
+
+class Orientation(enum.StrEnum):
+    LANDSCAPE = "landscape"
+    PORTRAIT = "portrait"
+
+
+class Rotation(enum.StrEnum):
+    """Values for xsetwacom's Rotate: how the tablet is physically turned."""
+
+    NONE = "none"
+    CW = "cw"
+    CCW = "ccw"
+    HALF = "half"
+
+    @property
+    def is_sideways(self) -> bool:
+        return self in (Rotation.CW, Rotation.CCW)
+
+
+class Fit(enum.StrEnum):
+    """How to reconcile the tablet's aspect ratio with the screen area's."""
+
+    CROP_TABLET = "crop-tablet"  # use all of the screen area, trim the tablet
+    SHRINK_SCREEN = "shrink-screen"  # use all of the tablet, trim the screen area
+
+
+@dataclasses.dataclass(frozen=True)
+class Rect:
+    x: int
+    y: int
+    width: int
+    height: int
+
+    @property
+    def aspect(self) -> float:
+        return self.width / self.height
+
+    @property
+    def geometry(self) -> str:
+        return f"{self.width}x{self.height}+{self.x}+{self.y}"
+
+    def half(self, region: Region) -> "Rect":
+        match region:
+            case Region.FULL:
+                return self
+            case Region.LEFT:
+                return dataclasses.replace(self, width=self.width // 2)
+            case Region.RIGHT:
+                left = self.width // 2
+                return dataclasses.replace(self, x=self.x + left, width=self.width - left)
+
+    def centred_with_aspect(self, aspect: float) -> "Rect":
+        """The largest rectangle with this aspect ratio centred inside this one."""
+        if aspect < self.aspect:
+            width = round(self.height * aspect)
+            return Rect(self.x + (self.width - width) // 2, self.y, width, self.height)
+        height = round(self.width / aspect)
+        return Rect(self.x, self.y + (self.height - height) // 2, self.width, height)
+
+    @staticmethod
+    def bounding(rects: Iterable["Rect"]) -> "Rect":
+        rects = tuple(rects)
+        x0, y0 = min(r.x for r in rects), min(r.y for r in rects)
+        x1 = max(r.x + r.width for r in rects)
+        y1 = max(r.y + r.height for r in rects)
+        return Rect(x0, y0, x1 - x0, y1 - y0)
+
+
+@dataclasses.dataclass(frozen=True)
+class Monitor:
+    output: str
+    rect: Rect
+    description: str
+
+
+@dataclasses.dataclass(frozen=True)
+class State:
+    output: str  # an xrandr output name or ALL_OUTPUTS
+    region: Region = Region.FULL
+    orientation: Orientation = Orientation.LANDSCAPE
+
+
+@dataclasses.dataclass(frozen=True)
+class Chord:
+    """A key combination, written in the config as e.g. "Super+Alt+Left"."""
+
+    modifiers: tuple[str, ...]  # canonical names: ctrl, alt, shift, super
+    key: str  # an X keysym name, e.g. "t", "Left", "F5"
+
+    @classmethod
+    def parse(cls, text: str) -> "Chord":
+        *mods, key = (part.strip() for part in text.split("+"))
+        if not key:
+            raise ConfigError(f"{text!r} has no key after the modifiers")
+        modifiers: list[str] = []
+        for mod in mods:
+            if mod.lower() not in MODIFIERS:
+                raise ConfigError(
+                    f"Unknown modifier {mod!r} in {text!r}; use {', '.join(MODIFIERS)}"
+                )
+            modifiers.append(MODIFIERS[mod.lower()][0])
+        return cls(tuple(modifiers), key.lower() if len(key) == 1 else key)
+
+    @property
+    def cinnamon_accel(self) -> str:
+        accels = {xset: accel for xset, accel in MODIFIERS.values()}
+        return "".join(accels[m] for m in self.modifiers) + self.key
+
+    @property
+    def xsetwacom_action(self) -> str:
+        # Modifiers have to be held explicitly: a bare "ctrl" would be pressed
+        # and released before the key.
+        press = " ".join(f"+{m}" for m in self.modifiers)
+        release = " ".join(f"-{m}" for m in reversed(self.modifiers))
+        return " ".join(part for part in ("key", press, self.key, release) if part)
+
+
+@dataclasses.dataclass(frozen=True)
+class OrientationConfig:
+    rotation: Rotation
+    fit: Fit  # for a whole monitor (or the whole desktop)
+    half_fit: Fit  # for the left or right half of one
+
+    def fit_for(self, region: Region) -> Fit:
+        return self.fit if region == Region.FULL else self.half_fit
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    shortcuts: Mapping[Command, Chord]
+    pad_buttons: Mapping[int, str]  # button number -> xsetwacom action
+    pen_buttons: Mapping[int, str]
+    button_keys: Mapping[Command, str]  # command -> one of BUTTON_KEYS
+    orientations: Mapping[Orientation, OrientationConfig]
+
+    def accelerators(self) -> Mapping[Command, tuple[str, ...]]:
+        """Each command's Cinnamon keybindings: its shortcut and its button key."""
+        accels: dict[Command, tuple[str, ...]] = {}
+        for command in Command:
+            keys = (
+                *((self.shortcuts[command].cinnamon_accel,) if command in self.shortcuts else ()),
+                *((self.button_keys[command],) if command in self.button_keys else ()),
+            )
+            if keys:
+                accels[command] = keys
+        return accels
+
+
+DEFAULT_ORIENTATIONS: Mapping[Orientation, OrientationConfig] = {
+    Orientation.LANDSCAPE: OrientationConfig(Rotation.NONE, Fit.CROP_TABLET, Fit.CROP_TABLET),
+    Orientation.PORTRAIT: OrientationConfig(Rotation.CW, Fit.SHRINK_SCREEN, Fit.CROP_TABLET),
+}
+
+
+class TabletNotFound(Exception):
+    pass
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclasses.dataclass(frozen=True)
+class Paths:
+    config: pathlib.Path
+    state: pathlib.Path
+    legacy_output: pathlib.Path  # state from before regions and rotation
+    osd_pid: pathlib.Path
+
+    @classmethod
+    def from_environment(cls) -> "Paths":
+        home = pathlib.Path.home()
+        config_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+        state_home = pathlib.Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state")
+        state_dir = state_home / "tablet-screen"
+        return cls(
+            config=config_home / "tablet-screen" / "config.toml",
+            state=state_dir / "state.json",
+            legacy_output=state_dir / "output",
+            osd_pid=state_dir / "osd.pid",
+        )
+
+
+def run(*args: str) -> str:
+    return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+
+
+# --- Config ------------------------------------------------------------------
+
+
+def load_config(path: pathlib.Path) -> Config | None:
+    try:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: {e}") from e
+    try:
+        return parse_config(raw)
+    except ConfigError as e:
+        raise ConfigError(f"{path}: {e}") from e
+
+
+def parse_config(raw: Mapping[str, object]) -> Config:
+    shortcuts: dict[Command, Chord] = {}
+    for name, chord in table(raw, "shortcuts").items():
+        command = parse_enum(Command, name, "[shortcuts]")
+        shortcuts[command] = Chord.parse(as_str(chord, f"shortcuts.{name}"))
+
+    orientations = dict(DEFAULT_ORIENTATIONS)
+    for orientation in Orientation:
+        section = table(raw, orientation.value)
+        default = DEFAULT_ORIENTATIONS[orientation]
+        orientations[orientation] = OrientationConfig(
+            rotation=parse_enum(
+                Rotation, section.get("rotation", default.rotation), f"{orientation}.rotation"
+            ),
+            fit=parse_enum(Fit, section.get("fit", default.fit), f"{orientation}.fit"),
+            half_fit=parse_enum(
+                Fit, section.get("half_fit", default.half_fit), f"{orientation}.half_fit"
+            ),
+        )
+
+    button_keys: dict[Command, str] = {}
+    return Config(
+        shortcuts=shortcuts,
+        pad_buttons=parse_buttons(table(raw, "pad"), "pad", button_keys),
+        pen_buttons=parse_buttons(table(raw, "pen"), "pen", button_keys),
+        button_keys=button_keys,
+        orientations=orientations,
+    )
+
+
+def parse_buttons(
+    section: Mapping[str, object], where: str, button_keys: dict[Command, str]
+) -> Mapping[int, str]:
+    """Turn ``{"1": "rotate", "3": "Ctrl+Z"}`` into xsetwacom button actions.
+
+    A button that runs a command is given a key from BUTTON_KEYS, recorded in
+    ``button_keys`` (shared between the pad and the pen) so that the command
+    can be bound to it.
+    """
+    actions: dict[int, str] = {}
+    for button, value in section.items():
+        if not button.isdigit():
+            raise ConfigError(f"[{where}] keys must be button numbers, not {button!r}")
+        value = as_str(value, f"{where}.{button}")
+        if value.startswith(RAW_ACTION_PREFIX):
+            action = value.removeprefix(RAW_ACTION_PREFIX).strip()
+        elif value in tuple(Command):
+            command = Command(value)
+            if command not in button_keys:
+                if len(button_keys) == len(BUTTON_KEYS):
+                    raise ConfigError(
+                        f"{where}.{button}: buttons can run at most "
+                        f"{len(BUTTON_KEYS)} different commands"
+                    )
+                button_keys[command] = BUTTON_KEYS[len(button_keys)]
+            action = f"key {button_keys[command]}"
+        else:
+            action = Chord.parse(value).xsetwacom_action
+        actions[int(button)] = action
+    return actions
+
+
+def table(raw: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = raw.get(key, {})
+    if not isinstance(value, dict):
+        raise ConfigError(f"{key} should be a table, like [{key}]")
+    return value
+
+
+def as_str(value: object, where: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{where} should be a string, not {value!r}")
+    return value
+
+
+def parse_enum[E: enum.StrEnum](cls: type[E], value: object, where: str) -> E:
+    try:
+        return cls(as_str(value, where))
+    except ValueError:
+        choices = ", ".join(m.value for m in cls)
+        raise ConfigError(f"{where}: {value!r} isn't one of {choices}") from None
+
+
+# --- Monitors ----------------------------------------------------------------
+
+
+def edid_names() -> Mapping[str, str]:
+    """Human-readable monitor names, read from the EDID of each output."""
+    names: dict[str, str] = {}
+    output: str | None = None
+    hex_lines: list[str] | None = None
+    for line in (*run("xrandr", "--verbose").splitlines(), ""):
+        if hex_lines is not None:
+            if re.fullmatch(r"\s+[0-9a-f]+", line):
+                hex_lines.append(line.strip())
+                continue
+            if output is not None and (name := monitor_name(bytes.fromhex("".join(hex_lines)))):
+                names[output] = name
+            hex_lines = None
+        if not line.startswith((" ", "\t")) and " connected" in line:
+            output = line.split()[0]
+        elif line.strip() == "EDID:":
+            hex_lines = []
+    return names
+
+
+def monitor_name(edid: bytes) -> str | None:
+    # The four 18-byte descriptor blocks; tag 0xFC is the monitor name.
+    for offset in (54, 72, 90, 108):
+        block = edid[offset : offset + 18]
+        if len(block) == 18 and block[:3] == b"\0\0\0" and block[3] == 0xFC:
+            return block[5:].split(b"\n", 1)[0].decode("ascii", "replace").strip() or None
+    return None
+
+
+def monitors() -> Sequence[Monitor]:
+    names = edid_names()
+    found: list[Monitor] = []
+    for line in run("xrandr", "--listactivemonitors").splitlines()[1:]:
+        if match := MONITOR_RE.search(line.strip()):
+            width, height, x, y, output = match.groups()
+            rect = Rect(int(x), int(y), int(width), int(height))
+            found.append(Monitor(output, rect, names.get(output, output)))
+    found.sort(key=lambda m: (m.rect.x, m.rect.y))
+    positions = POSITION_NAMES.get(len(found), ())
+    return tuple(
+        dataclasses.replace(
+            m, description=describe(m, positions[i] if positions else f"Screen {i + 1}")
+        )
+        for i, m in enumerate(found)
+    )
+
+
+def describe(monitor: Monitor, position: str) -> str:
+    if monitor.output.startswith(("eDP", "LVDS", "DSI")):
+        name = "laptop"
+    elif monitor.description in UNHELPFUL_EDID_NAMES:
+        name = monitor.output
+    else:
+        name = monitor.description
+    return f"{position} ({name})" if position else name
+
+
+def cycle(screens: Sequence[Monitor], current: str, step: int) -> Monitor:
+    outputs = [m.output for m in screens]
+    if current not in outputs:
+        return screens[0] if step > 0 else screens[-1]
+    return screens[(outputs.index(current) + step) % len(screens)]
+
+
+# --- State -------------------------------------------------------------------
+
+
+def load_state(paths: Paths, screens: Sequence[Monitor]) -> State:
+    """The saved mapping, falling back to the leftmost monitor."""
+    state: State | None = None
+    try:
+        raw = json.loads(paths.state.read_text())
+        state = State(raw["output"], Region(raw["region"]), Orientation(raw["orientation"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        try:
+            state = State(paths.legacy_output.read_text().strip())
+        except OSError:
+            pass
+    if state is None:
+        return State(screens[0].output)
+    if state.output != ALL_OUTPUTS and not any(m.output == state.output for m in screens):
+        # The saved monitor is gone (e.g. undocked); keep the rest of the state.
+        return dataclasses.replace(state, output=screens[0].output)
+    return state
+
+
+def save_state(paths: Paths, state: State) -> None:
+    paths.state.parent.mkdir(parents=True, exist_ok=True)
+    data = {"output": state.output, "region": state.region, "orientation": state.orientation}
+    paths.state.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def next_state(command: str, state: State, screens: Sequence[Monitor]) -> State:
+    """The mapping after running ``command``. Raises ValueError for unknown ones."""
+    match command:
+        case Command.NEXT | Command.PREV:
+            step = 1 if command == Command.NEXT else -1
+            return dataclasses.replace(
+                state, output=cycle(screens, state.output, step).output, region=Region.FULL
+            )
+        case Command.LEFT | Command.RIGHT:
+            region = Region(command)
+            return dataclasses.replace(
+                state, region=Region.FULL if state.region == region else region
+            )
+        case Command.ROTATE:
+            flipped = (
+                Orientation.LANDSCAPE
+                if state.orientation == Orientation.PORTRAIT
+                else Orientation.PORTRAIT
+            )
+            return dataclasses.replace(state, orientation=flipped)
+        case Command.PORTRAIT | Command.LANDSCAPE:
+            return dataclasses.replace(state, orientation=Orientation(command))
+        case Command.SHOW | Command.REAPPLY:
+            return state
+        case _ if command == ALL_OUTPUTS or any(m.output == command for m in screens):
+            return dataclasses.replace(state, output=command, region=Region.FULL)
+        case _:
+            raise ValueError(command)
+
+
+# --- Applying the mapping ----------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Device:
+    id: str
+    type: str
+
+
+def wacom_devices() -> Sequence[Device]:
+    try:
+        listing = run("xsetwacom", "--list", "devices")
+    except FileNotFoundError:
+        raise TabletNotFound("xsetwacom isn't installed; install xf86-input-wacom") from None
+    devices = tuple(Device(i, t) for i, t in XSETWACOM_DEVICE_RE.findall(listing))
+    if not any(d.type in TOOL_TYPES for d in devices):
+        raise TabletNotFound("No tablet found. Is it plugged in?")
+    return devices
+
+
+def screen_area(state: State, screens: Sequence[Monitor]) -> Rect:
+    """The part of the desktop the state asks for, before aspect correction."""
+    if state.output == ALL_OUTPUTS:
+        whole = Rect.bounding(m.rect for m in screens)
+    else:
+        whole = next(m.rect for m in screens if m.output == state.output)
+    return whole.half(state.region)
+
+
+def plan_mapping(
+    screen: Rect, tablet: Rect, rotation: Rotation, fit: Fit
+) -> tuple[Rect, Rect]:
+    """The (screen area, tablet area) to map onto each other.
+
+    ``tablet`` is the full tablet area in the tablet's native (unrotated)
+    coordinates, which is also how xsetwacom's Area is specified whatever the
+    rotation.
+    """
+    # The tablet as the user sees it, with its top-left corner at 0, 0.
+    held = Rect(0, 0, tablet.height, tablet.width) if rotation.is_sideways else (
+        Rect(0, 0, tablet.width, tablet.height)
+    )
+    match fit:
+        case Fit.SHRINK_SCREEN:
+            return screen.centred_with_aspect(held.aspect), tablet
+        case Fit.CROP_TABLET:
+            if screen.aspect < held.aspect:
+                kept = held.centred_with_aspect(screen.aspect)  # trims both sides
+            else:
+                # Trim the bottom: the top is nearer the pad's keys (in
+                # landscape) and further from the hand resting on the tablet.
+                kept = dataclasses.replace(held, height=round(held.width / screen.aspect))
+            return screen, held_to_native(kept, tablet, rotation)
+
+
+def held_to_native(rect: Rect, tablet: Rect, rotation: Rotation) -> Rect:
+    """Convert a rectangle on the tablet as held to native tablet coordinates.
+
+    With xsetwacom's Rotate cw, the native top edge (where the keys are) is on
+    the user's left and native x increases upwards. With ccw, the native top
+    edge is on the right and native x increases downwards. (Checked by drawing
+    on the Intuos S: ccw put the keys on the right.)
+    """
+    match rotation:
+        case Rotation.NONE:
+            x, y, w, h = rect.x, rect.y, rect.width, rect.height
+        case Rotation.HALF:
+            x = tablet.width - rect.x - rect.width
+            y = tablet.height - rect.y - rect.height
+            w, h = rect.width, rect.height
+        case Rotation.CW:
+            x, y = tablet.width - rect.y - rect.height, rect.x
+            w, h = rect.height, rect.width
+        case Rotation.CCW:
+            x, y = rect.y, tablet.height - rect.x - rect.width
+            w, h = rect.height, rect.width
+    return Rect(tablet.x + x, tablet.y + y, w, h)
+
+
+def apply_mapping(
+    devices: Sequence[Device], screen: Rect, rotation: Rotation, fit: Fit
+) -> Rect:
+    """Map every pen-type device; returns the screen area actually used."""
+    used = screen
+    for device in devices:
+        if device.type not in TOOL_TYPES:
+            continue
+        run("xsetwacom", "set", device.id, "Rotate", rotation)
+        run("xsetwacom", "set", device.id, "ResetArea")
+        x0, y0, x1, y1 = (int(v) for v in run("xsetwacom", "get", device.id, "Area").split())
+        used, area = plan_mapping(screen, Rect(x0, y0, x1 - x0, y1 - y0), rotation, fit)
+        run(
+            "xsetwacom", "set", device.id, "Area",
+            *(str(v) for v in (area.x, area.y, area.x + area.width, area.y + area.height)),
+        )  # fmt: skip
+        run("xsetwacom", "set", device.id, "MapToOutput", used.geometry)
+    return used
+
+
+def apply_buttons(devices: Sequence[Device], config: Config) -> None:
+    for device in devices:
+        match device.type:
+            case "PAD":
+                buttons = config.pad_buttons
+            case "STYLUS":
+                buttons = config.pen_buttons
+            case _:
+                continue
+        for button, action in buttons.items():
+            run("xsetwacom", "set", device.id, "Button", str(button), action)
+
+
+def apply(
+    state: State, screens: Sequence[Monitor], config: Config | None
+) -> Rect:
+    devices = wacom_devices()
+    if config is not None:
+        apply_buttons(devices, config)
+    orientations = DEFAULT_ORIENTATIONS if config is None else config.orientations
+    settings = orientations[state.orientation]
+    return apply_mapping(
+        devices, screen_area(state, screens), settings.rotation, settings.fit_for(state.region)
+    )
+
+
+def apply_when_ready(
+    state: State, screens: Sequence[Monitor], config: Config | None, wait: datetime.timedelta
+) -> Rect:
+    """Apply the mapping, waiting up to ``wait`` for the tablet to show up in X.
+
+    When the tablet has just been plugged in, the X input device appears a
+    moment after udev sees it, and Cinnamon's settings daemon then applies its
+    own mapping and buttons to it. So once the device shows up, wait a little
+    longer and apply everything again so that ours wins.
+    """
+    deadline = time.monotonic() + wait.total_seconds()
+    while True:
+        try:
+            used = apply(state, screens, config)
+            break
+        except TabletNotFound:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+    if wait:
+        time.sleep(HOTPLUG_SETTLE.total_seconds())
+        used = apply(state, screens, config)
+    return used
+
+
+# --- Cinnamon keybindings ----------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Keybinding:
+    name: str
+    command: str
+    binding: tuple[str, ...]
+
+    @property
+    def subcommand(self) -> tuple[str, ...]:
+        """The command without the path to this script, which may vary."""
+        return tuple(self.command.split()[1:])
+
+
+def gvariant_str(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def gvariant_list(values: Iterable[str]) -> str:
+    return "[" + ", ".join(gvariant_str(v) for v in values) + "]"
+
+
+def read_gvariant(text: str) -> object:
+    text = text.strip()
+    if not text:
+        return None
+    return ast.literal_eval(text.removeprefix("@as "))
+
+
+def read_keybinding(slot: str) -> Keybinding | None:
+    def key(name: str) -> object:
+        return read_gvariant(run("dconf", "read", f"{CINNAMON_CUSTOM_DIR}{slot}/{name}"))
+
+    name, command, binding = key("name"), key("command"), key("binding")
+    if not (isinstance(name, str) and isinstance(command, str) and isinstance(binding, list)):
+        return None
+    return Keybinding(name, command, tuple(binding))
+
+
+def is_ours(binding: Keybinding | None) -> bool:
+    if binding is None or not binding.command:
+        return False
+    return pathlib.PurePath(binding.command.split()[0]).name == "tablet-screen"
+
+
+def sync_shortcuts(
+    accelerators: Mapping[Command, Sequence[str]], script: pathlib.Path
+) -> bool:
+    """Make the Cinnamon custom keybindings that run this script match the config.
+
+    Keybindings that run anything else are left alone. Returns whether anything
+    changed; nothing is written when they already match, so that Cinnamon
+    doesn't reload its keybindings on every hotplug.
+    """
+    slots = read_gvariant(run("gsettings", "get", CINNAMON_KEYBINDINGS_SCHEMA, "custom-list"))
+    if not isinstance(slots, list):
+        raise RuntimeError(f"Unexpected Cinnamon custom-list: {slots!r}")
+    existing = {slot: read_keybinding(slot) for slot in slots}
+    ours = {slot: b for slot, b in existing.items() if is_ours(b)}
+
+    wanted = tuple(
+        Keybinding(
+            f"{SHORTCUT_NAME_PREFIX}{COMMAND_DESCRIPTIONS[command]}",
+            f"{script} {command}",
+            tuple(accels),
+        )
+        for command, accels in accelerators.items()
+    )
+
+    def comparable(bindings: Iterable[Keybinding | None]) -> frozenset[object]:
+        return frozenset((b.name, b.subcommand, b.binding) for b in bindings if b is not None)
+
+    if comparable(ours.values()) == comparable(wanted):
+        return False
+
+    kept = [slot for slot in slots if slot not in ours]
+    # Cinnamon only re-reads custom keybindings when custom-list changes, so
+    # editing a slot in place does nothing. Drop ours from the list first, and
+    # add them back once they're written.
+    run("gsettings", "set", CINNAMON_KEYBINDINGS_SCHEMA, "custom-list", gvariant_list(kept))
+    taken = set(kept)
+    new_slots: list[str] = []
+    n = 0
+    for binding in wanted:
+        while f"custom{n}" in taken:
+            n += 1
+        slot = f"custom{n}"
+        taken.add(slot)
+        new_slots.append(slot)
+        base = f"{CINNAMON_CUSTOM_DIR}{slot}/"
+        run("dconf", "reset", "-f", base)
+        run("dconf", "write", base + "name", gvariant_str(binding.name))
+        run("dconf", "write", base + "command", gvariant_str(binding.command))
+        run("dconf", "write", base + "binding", gvariant_list(binding.binding))
+
+    run(
+        "gsettings", "set", CINNAMON_KEYBINDINGS_SCHEMA, "custom-list",
+        gvariant_list([*kept, *new_slots]),
+    )  # fmt: skip
+    for slot in ours.keys() - set(new_slots):
+        run("dconf", "reset", "-f", f"{CINNAMON_CUSTOM_DIR}{slot}/")
+    return True
+
+
+# --- Indicator ---------------------------------------------------------------
+
+
+def replace_previous_osd(pid_file: pathlib.Path) -> None:
+    """Close an indicator still showing from an earlier keypress."""
+    try:
+        pid = int(pid_file.read_text())
+        cmdline = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        pid, cmdline = 0, b""
+    if pid and pid != os.getpid() and b"tablet-screen" in cmdline:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(str(os.getpid()))
+
+
+def overlay(root: tkinter.Tk, rect: Rect) -> tkinter.Toplevel:
+    win = tkinter.Toplevel(root, background=OSD_COLOUR)
+    win.overrideredirect(True)
+    win.geometry(rect.geometry)
+    win.attributes("-topmost", True)
+    win.attributes("-alpha", 0.9)
+    return win
+
+
+def show_osd(area: Rect, text: str, pid_file: pathlib.Path) -> None:
+    replace_previous_osd(pid_file)
+    root = tkinter.Tk()
+    root.withdraw()
+    b = OSD_BORDER
+    overlay(root, Rect(area.x, area.y, area.width, b))
+    overlay(root, Rect(area.x, area.y + area.height - b, area.width, b))
+    overlay(root, Rect(area.x, area.y, b, area.height))
+    overlay(root, Rect(area.x + area.width - b, area.y, b, area.height))
+
+    label_win = overlay(root, Rect(0, 0, 1, 1))
+    label = tkinter.Label(
+        label_win,
+        text=text,
+        font=("Sans", 26, "bold"),
+        background=OSD_COLOUR,
+        foreground=OSD_TEXT_COLOUR,
+        padx=40,
+        pady=24,
+        justify="center",
+    )
+    label.pack()
+    label_win.update_idletasks()
+    w, h = label.winfo_reqwidth(), label.winfo_reqheight()
+    label_win.geometry(f"{w}x{h}+{area.x + (area.width - w) // 2}+{area.y + (area.height - h) // 2}")
+
+    signal.signal(signal.SIGTERM, lambda *_: root.destroy())
+    root.after(OSD_DURATION_MS, root.destroy)
+    root.mainloop()
+
+
+def osd_text(state: State, screens: Sequence[Monitor], rotated: bool) -> str:
+    if state.output == ALL_OUTPUTS:
+        where = "all screens"
+    else:
+        where = next(m.description for m in screens if m.output == state.output)
+    lines = [f"✎  Tablet → {where}"]
+    details = []
+    if state.region != Region.FULL:
+        details.append(f"{state.region} half")
+    if state.orientation == Orientation.PORTRAIT or rotated:
+        details.append(f"⟳ {state.orientation}" if rotated else str(state.orientation))
+    if details:
+        lines.append(" · ".join(details))
+    return "\n".join(lines)
+
+
+# --- Main --------------------------------------------------------------------
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default=Command.NEXT.value,
+        help=f"{', '.join(Command)}, or an output name such as DP-8",
+    )
+    parser.add_argument(
+        "--wait",
+        type=lambda s: datetime.timedelta(seconds=float(s)),
+        default=datetime.timedelta(0),
+        metavar="SECONDS",
+        help="wait up to this long for the tablet to appear (for hotplug)",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="don't pop up a desktop notification if something goes wrong",
+    )
+    return parser.parse_args(argv[1:])
+
+
+def complain(message: str, quiet: bool) -> None:
+    print(message, file=sys.stderr)
+    if not quiet:
+        subprocess.run(("notify-send", "-i", "input-tablet", "Tablet", message))
+
+
+def main(argv: Sequence[str]) -> int:
+    args = parse_args(argv)
+    command: str = args.command
+    paths = Paths.from_environment()
+
+    try:
+        config = load_config(paths.config)
+    except ConfigError as e:
+        complain(f"Bad config: {e}", args.quiet)
+        return 2
+
+    try:
+        screens = monitors()
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"Can't read the monitor layout (is DISPLAY set?): {e}", file=sys.stderr)
+        return 1
+    if not screens:
+        print("No active monitors found", file=sys.stderr)
+        return 1
+
+    state = load_state(paths, screens)
+    try:
+        new = next_state(command, state, screens)
+    except ValueError:
+        outputs = ", ".join(m.output for m in screens)
+        print(f"Unknown command or output {command!r}; outputs are: {outputs}", file=sys.stderr)
+        return 2
+
+    if command == Command.REAPPLY and config is not None:
+        try:
+            sync_shortcuts(config.accelerators(), pathlib.Path(argv[0]).absolute())
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as e:
+            complain(f"Couldn't set up the keyboard shortcuts: {e}", args.quiet)
+
+    try:
+        used = apply_when_ready(new, screens, config, args.wait)
+    except TabletNotFound as e:
+        complain(str(e), args.quiet)
+        return 1
+    except subprocess.CalledProcessError as e:
+        complain(f"{' '.join(e.cmd)} failed: {e.stderr.strip()}", args.quiet)
+        return 1
+    if command != Command.SHOW:
+        save_state(paths, new)
+
+    show_osd(used, osd_text(new, screens, new.orientation != state.orientation), paths.osd_pid)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

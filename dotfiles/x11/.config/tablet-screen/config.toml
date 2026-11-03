@@ -1,0 +1,66 @@
+# Config for tablet-screen (~/local/bin/tablet-screen): the Wacom tablet's
+# keyboard shortcuts, button mappings and orientation settings.
+#
+# Changes take effect on `tablet-screen reapply`, which also runs at login and
+# whenever the tablet is plugged in. See ~/.org/computer/tablet.org.
+
+# Keyboard shortcuts, installed as Cinnamon custom keybindings named
+# "Tablet: ...". Keys are tablet-screen commands; values are chords like
+# "Super+Alt+T" (modifiers: Ctrl, Alt, Shift, Super; the key is an X keysym
+# name such as T, Left, F5 or Page_Down). Removing a line here removes the
+# keybinding.
+[shortcuts]
+next = "Super+Alt+T"        # next monitor, left to right
+prev = "Super+Alt+Shift+T"  # previous monitor
+left = "Super+Alt+Left"     # left half of the monitor; again for the whole one
+right = "Super+Alt+Right"   # right half of the monitor; again for the whole one
+rotate = "Super+Alt+R"      # switch between landscape and portrait
+
+# The pad's four ExpressKeys. xsetwacom numbers them 1, 2, 3 and 8 (4-7 are
+# reserved for scrolling), which is also their order from left to right with
+# the keys along the top. Each value is one of:
+#   - a tablet-screen command, e.g. "rotate". It doesn't need to be in
+#     [shortcuts]: the button sends a spare key (XF86Launch5-9) that's bound
+#     to the command alongside its shortcut.
+#   - a key chord, e.g. "Ctrl+Z". Beware: it goes to whatever window has
+#     focus, and Ctrl+Z in a terminal suspends the program. Modifiers sent from
+#     the pad have also been seen to stay stuck down (in Rnote that turns
+#     drawing into Alt+drag; `xdotool keyup Alt_L Super_L` releases them).
+#   - a raw xsetwacom action, e.g. "xsetwacom:button +3" for a right click.
+# Buttons that aren't listed keep whatever they had (the driver default is a
+# mouse click: buttons 1, 2, 3 and 8).
+[pad]
+1 = "rotate"
+2 = "next"
+3 = "left"
+8 = "right"
+
+# The pen's side buttons: 2 is the lower one, 3 the upper one. Same values as
+# [pad]. Left at the driver defaults (middle click, right click), which Rnote
+# uses as its stylus shortcut buttons.
+[pen]
+# 2 = "xsetwacom:button +2"
+
+# How each orientation maps the tablet:
+#   rotation: which way the tablet is turned (none, cw, ccw, half). With cw
+#             the ExpressKeys are on the left, with ccw on the right.
+#   fit:      what to trim when the tablet and the screen area have different
+#             shapes, so that circles stay circles:
+#               crop-tablet   - use all of the screen area, leave part of the
+#                               tablet unused (good when the shapes are close).
+#                               The unused part is the bottom of the tablet as
+#                               you hold it, or both sides equally if the
+#                               screen area is narrower than the tablet.
+#               shrink-screen - use all of the tablet, map it to a centred
+#                               strip of the screen area
+#   half_fit: the same, for the left or right half of a monitor. (`fit` is
+#             for a whole monitor or the whole desktop.)
+[landscape]
+rotation = "none"
+fit = "crop-tablet"
+half_fit = "crop-tablet"
+
+[portrait]
+rotation = "cw"
+fit = "shrink-screen"  # a whole monitor would leave 2/3 of the tablet unused
+half_fit = "crop-tablet"  # leaves the bottom ~30% of the tablet unused
