@@ -1,0 +1,702 @@
+#!/usr/bin/python3
+# /// script
+# dependencies = [
+#   "pygobject",  # for AT-SPI; from Arch's python-gobject and at-spi2-core
+# ]
+# ///
+"""A Krita-style pop-up palette for Rnote, opened from the pen's side button.
+
+Rnote only has its pen and colour pickers at the edges of the window. This
+runs in the background and watches the tablet pen's upper side button (X
+button 3 by default). Rnote still gets the button as usual, so holding it while
+drawing still erases. But if the button is pressed and released without the
+pen touching down in between, and Rnote is the active window, a palette of
+Rnote's pens and colour swatches pops up under the pen. Moving the pen off the
+palette, or clicking the button again, closes it.
+
+Rnote (0.14) has no keyboard shortcuts for its colour swatches, so:
+  - pens are chosen with Rnote's own "pen-style" action, over D-Bus;
+  - swatches are chosen by clicking Rnote's swatch buttons through the
+    accessibility interface (AT-SPI). The palette shows the swatch colours
+    from Rnote's settings, which Rnote saves when it quits.
+
+Rnote's side-button shortcuts in "temporary" mode (the eraser, by default)
+only switch back when a stroke finishes, so a click without drawing would
+leave the next stroke erasing. To undo that, this notes which pen Rnote's
+toolbar shows as selected shortly after each stroke or click, and opening
+the palette re-selects it. (Rnote's own record of the chosen pen, the state of
+its "pen-style" action, isn't updated when the pen is picked from the toolbar.)
+
+The pen's button presses are read as XInput2 raw events, which X sends to
+every client that asks for them, so this doesn't interfere with Rnote or
+anything else. Started at login from ~/.config/autostart/rnote-palette.desktop.
+See ~/.org/computer/tablet.org.
+"""
+
+import ctypes
+import ctypes.util
+import dataclasses
+import datetime
+import enum
+import fcntl
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tkinter
+import tomllib
+from collections.abc import Callable, Iterator, Sequence
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi  # noqa: E402
+
+TIP_BUTTON = 1
+DEFAULT_TRIGGER_BUTTON = 3  # the pen's upper side button
+RNOTE_APP_ID = "com.github.flxzt.rnote"
+SWATCH_COUNT = 9
+FALLBACK_PEN = "brush"
+# How long after a click or stroke to look at which pen Rnote has selected.
+SETTLE = datetime.timedelta(milliseconds=150)
+AUTO_CLOSE = datetime.timedelta(seconds=10)
+# How far outside the palette the pen can wander before it closes.
+CLOSE_MARGIN = 40
+CELL = 64  # size of each target, in pixels
+GAP = 6
+BACKGROUND = "#2b2b2b"
+TILE = "#454545"
+HIGHLIGHT = "#ff8c00"
+TEXT = "#f0f0f0"
+TRANSPARENT = "transparent"
+
+MONITOR_RE = re.compile(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)\s+(\S+)$")
+
+
+@dataclasses.dataclass(frozen=True)
+class PenChoice:
+    label: str
+    style: str  # Rnote's name for it, the target of its "pen-style" action
+
+
+@dataclasses.dataclass(frozen=True)
+class SwatchChoice:
+    index: int  # 0-based, left to right
+    colour: str  # like #1a2b3c, or TRANSPARENT
+
+
+type Choice = PenChoice | SwatchChoice
+
+PENS: Sequence[PenChoice] = (
+    PenChoice("✎\nBrush", "brush"),
+    PenChoice("◇\nShapes", "shaper"),
+    PenChoice("T\nText", "typewriter"),
+    PenChoice("⌫\nEraser", "eraser"),
+    PenChoice("⬚\nSelect", "selector"),
+    PenChoice("⚒\nTools", "tools"),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Settings:
+    trigger_button: int
+
+
+def config_path() -> pathlib.Path:
+    home = pathlib.Path.home()
+    config_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    return config_home / "tablet-screen" / "config.toml"
+
+
+def load_settings(path: pathlib.Path) -> Settings:
+    try:
+        with path.open("rb") as f:
+            section = tomllib.load(f).get("rnote_palette", {})
+    except FileNotFoundError:
+        section = {}
+    button = section.get("button", DEFAULT_TRIGGER_BUTTON)
+    if not isinstance(button, int):
+        raise ValueError(f"{path}: rnote_palette.button should be a number")
+    return Settings(button)
+
+
+def swatch_colours() -> Sequence[str]:
+    """Rnote's swatch colours, left to right, as Rnote last saved them."""
+    colours: list[str] = []
+    for i in range(1, SWATCH_COUNT + 1):
+        try:
+            value = subprocess.run(
+                ("gsettings", "get", RNOTE_APP_ID, f"colorpicker-color-{i}"),
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            r, g, b, a = (float(part) for part in value.strip("()\n ").split(","))
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            colours.append("#808080")
+            continue
+        if a == 0:
+            colours.append(TRANSPARENT)
+        else:
+            colours.append("#" + "".join(f"{round(v * 255):02x}" for v in (r, g, b)))
+    return tuple(colours)
+
+
+def swatches() -> Sequence[SwatchChoice]:
+    return tuple(SwatchChoice(i, colour) for i, colour in enumerate(swatch_colours()))
+
+
+# --- XInput2 raw button events, via ctypes -----------------------------------
+
+GENERIC_EVENT = 35
+XI_ALL_DEVICES = 0
+XI_ALL_MASTER_DEVICES = 1
+XI_HIERARCHY_CHANGED = 11
+XI_RAW_BUTTON_PRESS = 15
+XI_RAW_BUTTON_RELEASE = 16
+
+
+class XIEventMask(ctypes.Structure):
+    _fields_ = [
+        ("deviceid", ctypes.c_int),
+        ("mask_len", ctypes.c_int),
+        ("mask", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+class XGenericEventCookie(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("extension", ctypes.c_int),
+        ("evtype", ctypes.c_int),
+        ("cookie", ctypes.c_uint),
+        ("data", ctypes.c_void_p),
+    ]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [("cookie", XGenericEventCookie), ("pad", ctypes.c_long * 24)]
+
+
+class XIValuatorState(ctypes.Structure):
+    _fields_ = [
+        ("mask_len", ctypes.c_int),
+        ("mask", ctypes.POINTER(ctypes.c_ubyte)),
+        ("values", ctypes.POINTER(ctypes.c_double)),
+    ]
+
+
+class XIRawEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("extension", ctypes.c_int),
+        ("evtype", ctypes.c_int),
+        ("time", ctypes.c_ulong),
+        ("deviceid", ctypes.c_int),
+        ("sourceid", ctypes.c_int),
+        ("detail", ctypes.c_int),
+        ("flags", ctypes.c_int),
+        ("valuators", XIValuatorState),
+        ("raw_values", ctypes.POINTER(ctypes.c_double)),
+    ]
+
+
+class XIDeviceInfo(ctypes.Structure):
+    _fields_ = [
+        ("deviceid", ctypes.c_int),
+        ("name", ctypes.c_char_p),
+        ("use", ctypes.c_int),
+        ("attachment", ctypes.c_int),
+        ("enabled", ctypes.c_int),
+        ("num_classes", ctypes.c_int),
+        ("classes", ctypes.c_void_p),
+    ]
+
+
+class ButtonEvent(enum.Enum):
+    PRESS = XI_RAW_BUTTON_PRESS
+    RELEASE = XI_RAW_BUTTON_RELEASE
+
+
+@dataclasses.dataclass(frozen=True)
+class RawButton:
+    event: ButtonEvent
+    button: int
+    source_name: str
+
+
+class RawButtonListener:
+    """Raw button presses and releases from every input device."""
+
+    def __init__(self) -> None:
+        self._x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+        self._xi = ctypes.CDLL(ctypes.util.find_library("Xi"))
+        self._x11.XOpenDisplay.restype = ctypes.c_void_p
+        self._x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self._x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        self._x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        self._xi.XIQueryDevice.restype = ctypes.POINTER(XIDeviceInfo)
+
+        self._display = self._x11.XOpenDisplay(None)
+        if not self._display:
+            raise RuntimeError("Can't open the X display (is DISPLAY set?)")
+        opcode, first_event, first_error = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        if not self._x11.XQueryExtension(
+            ctypes.c_void_p(self._display),
+            b"XInputExtension",
+            ctypes.byref(opcode),
+            ctypes.byref(first_event),
+            ctypes.byref(first_error),
+        ):
+            raise RuntimeError("The X server doesn't have XInput")
+        self._opcode = opcode.value
+        # 2.1 or later, or raw events aren't delivered while some other client
+        # has the pointer grabbed, which it does from a press to its release.
+        major, minor = ctypes.c_int(2), ctypes.c_int(2)
+        self._xi.XIQueryVersion(ctypes.c_void_p(self._display), ctypes.byref(major), ctypes.byref(minor))
+
+        self._names: dict[int, str] = {}
+        raw_bits = (ctypes.c_ubyte * 4)()
+        for event in (XI_RAW_BUTTON_PRESS, XI_RAW_BUTTON_RELEASE):
+            raw_bits[event >> 3] |= 1 << (event & 7)
+        hierarchy_bits = (ctypes.c_ubyte * 4)()
+        hierarchy_bits[XI_HIERARCHY_CHANGED >> 3] |= 1 << (XI_HIERARCHY_CHANGED & 7)
+        masks = (XIEventMask * 2)(
+            XIEventMask(XI_ALL_MASTER_DEVICES, len(raw_bits), raw_bits),
+            XIEventMask(XI_ALL_DEVICES, len(hierarchy_bits), hierarchy_bits),
+        )
+        root = self._x11.XDefaultRootWindow(ctypes.c_void_p(self._display))
+        self._xi.XISelectEvents(ctypes.c_void_p(self._display), ctypes.c_ulong(root), masks, 2)
+        self._x11.XFlush(ctypes.c_void_p(self._display))
+        # Keep the masks alive for as long as the selection.
+        self._buffers = (raw_bits, hierarchy_bits, masks)
+
+    def fileno(self) -> int:
+        return self._x11.XConnectionNumber(ctypes.c_void_p(self._display))
+
+    def pending(self) -> Sequence[RawButton]:
+        """Every button event received so far, without blocking."""
+        display = ctypes.c_void_p(self._display)
+        found: list[RawButton] = []
+        event = XEvent()
+        while self._x11.XPending(display):
+            self._x11.XNextEvent(display, ctypes.byref(event))
+            cookie = event.cookie
+            if cookie.type != GENERIC_EVENT or cookie.extension != self._opcode:
+                continue
+            if not self._x11.XGetEventData(display, ctypes.byref(cookie)):
+                continue
+            try:
+                if cookie.evtype == XI_HIERARCHY_CHANGED:
+                    self._names.clear()  # devices come and go when replugged
+                elif cookie.evtype in (XI_RAW_BUTTON_PRESS, XI_RAW_BUTTON_RELEASE):
+                    raw = ctypes.cast(cookie.data, ctypes.POINTER(XIRawEvent)).contents
+                    found.append(
+                        RawButton(
+                            ButtonEvent(cookie.evtype), raw.detail, self._device_name(raw.sourceid)
+                        )
+                    )
+            finally:
+                self._x11.XFreeEventData(display, ctypes.byref(cookie))
+        return found
+
+    def _device_name(self, device_id: int) -> str:
+        if device_id not in self._names:
+            count = ctypes.c_int()
+            info = self._xi.XIQueryDevice(
+                ctypes.c_void_p(self._display), device_id, ctypes.byref(count)
+            )
+            name = info.contents.name.decode(errors="replace") if info and count.value else ""
+            if info:
+                self._xi.XIFreeDeviceInfo(info)
+            self._names[device_id] = name
+        return self._names[device_id]
+
+
+def is_pen(device_name: str) -> bool:
+    name = device_name.lower()
+    return "wacom" in name and name.endswith("stylus")
+
+
+class ClickDetector:
+    """Spots the trigger button being clicked without the pen touching down."""
+
+    def __init__(self, trigger_button: int) -> None:
+        self._trigger = trigger_button
+        self._held = False
+        self._touched = False
+
+    @property
+    def held(self) -> bool:
+        return self._held
+
+    def feed(self, event: RawButton) -> bool:
+        """Whether this event completes a click of the trigger button."""
+        if not is_pen(event.source_name):
+            return False
+        if event.button == TIP_BUTTON and event.event == ButtonEvent.PRESS:
+            self._touched = True
+        elif event.button == self._trigger:
+            if event.event == ButtonEvent.PRESS:
+                self._held, self._touched = True, False
+            elif self._held:
+                self._held = False
+                return not self._touched
+        return False
+
+
+# --- The palette -------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Rect:
+    x: int
+    y: int
+    width: int
+    height: int
+
+    def contains(self, x: int, y: int, margin: int = 0) -> bool:
+        return (
+            self.x - margin <= x < self.x + self.width + margin
+            and self.y - margin <= y < self.y + self.height + margin
+        )
+
+
+def monitor_at(x: int, y: int) -> Rect | None:
+    try:
+        listing = subprocess.run(
+            ("xrandr", "--listactivemonitors"), capture_output=True, text=True, check=True
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    for line in listing.splitlines()[1:]:
+        if match := MONITOR_RE.search(line.strip()):
+            width, height, mx, my, _ = match.groups()
+            rect = Rect(int(mx), int(my), int(width), int(height))
+            if rect.contains(x, y):
+                return rect
+    return None
+
+
+# --- Talking to Rnote --------------------------------------------------------
+
+XPROP_RE = re.compile(r'^(\w+)\(\w+\) = (?:"(.*)"|(\d+))$')
+
+
+@dataclasses.dataclass(frozen=True)
+class RnoteWindow:
+    """An Rnote window, and how to reach it over D-Bus and AT-SPI."""
+
+    bus_name: str
+    object_path: str
+    pid: int
+
+    def _actions(self, method: str, *args: str) -> str:
+        return subprocess.run(
+            (
+                "gdbus", "call", "--session",
+                "--dest", self.bus_name,
+                "--object-path", self.object_path,
+                "--method", f"org.gtk.Actions.{method}",
+                *args,
+            ),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout  # fmt: skip
+
+    def selected_pen(self) -> str | None:
+        """The pen Rnote's toolbar shows, including any temporary override."""
+        names = {pen.style for pen in PENS}
+        for node in self._walk():
+            if node.get_role() != Atspi.Role.TOGGLE_BUTTON:
+                continue
+            name = node.get_name().lower()
+            if name in names and node.get_state_set().contains(Atspi.StateType.PRESSED):
+                return name
+        return None
+
+    def set_pen_style(self, style: str) -> None:
+        """Choose a pen; this also drops any temporary override."""
+        try:
+            self._actions("Activate", "pen-style", f"[<'{style}'>]", "{}")
+        except (OSError, subprocess.CalledProcessError) as e:
+            notify(f"Couldn't choose the {style} pen: {e}")
+
+    def choose_swatch(self, index: int) -> None:
+        buttons = self._swatch_buttons()
+        if index >= len(buttons):
+            notify("Couldn't find Rnote's colour swatches")
+            return
+        if (action := buttons[index].get_action_iface()) is not None:
+            action.do_action(0)
+
+    def _swatch_buttons(self) -> Sequence[Atspi.Accessible]:
+        """The swatches are the toggle buttons after "Fill Color"."""
+        found: list[Atspi.Accessible] = []
+        after_fill = False
+        for node in self._walk():
+            if node.get_role() != Atspi.Role.TOGGLE_BUTTON:
+                continue
+            if after_fill:
+                found.append(node)
+                if len(found) == SWATCH_COUNT:
+                    break
+            elif node.get_name() == "Fill Color":
+                after_fill = True
+        return found
+
+    def _walk(self) -> Iterator[Atspi.Accessible]:
+        """Everything in the window's accessibility tree, in reading order."""
+        frame = self._frame()
+        stack = [frame] if frame is not None else []
+        while stack:
+            node = stack.pop()
+            yield node
+            children = (node.get_child_at_index(i) for i in range(node.get_child_count()))
+            stack.extend(reversed([c for c in children if c is not None]))
+
+    def _frame(self) -> Atspi.Accessible | None:
+        desktop = Atspi.get_desktop(0)
+        for i in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(i)
+            if app is None or app.get_process_id() != self.pid:
+                continue
+            frames = [app.get_child_at_index(j) for j in range(app.get_child_count())]
+            frames = [f for f in frames if f is not None]
+            active = [f for f in frames if f.get_state_set().contains(Atspi.StateType.ACTIVE)]
+            return (active or frames or [None])[0]
+        return None
+
+
+def active_rnote_window() -> RnoteWindow | None:
+    try:
+        window = subprocess.run(
+            ("xdotool", "getactivewindow"), capture_output=True, text=True, check=True
+        ).stdout.strip()
+        listing = subprocess.run(
+            (
+                "xprop", "-id", window,
+                "_GTK_APPLICATION_ID", "_GTK_UNIQUE_BUS_NAME",
+                "_GTK_WINDOW_OBJECT_PATH", "_NET_WM_PID",
+            ),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout  # fmt: skip
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    props: dict[str, str] = {}
+    for line in listing.splitlines():
+        if match := XPROP_RE.match(line.strip()):
+            name, text, number = match.groups()
+            props[name] = text if text is not None else number
+    if props.get("_GTK_APPLICATION_ID") != RNOTE_APP_ID:
+        return None
+    try:
+        return RnoteWindow(
+            props["_GTK_UNIQUE_BUS_NAME"],
+            props["_GTK_WINDOW_OBJECT_PATH"],
+            int(props["_NET_WM_PID"]),
+        )
+    except (KeyError, ValueError):
+        return None
+
+
+def notify(message: str) -> None:
+    print(message, file=sys.stderr)
+    subprocess.run(("notify-send", "-i", "input-tablet", "Rnote palette", message))
+
+
+class Palette:
+    """The pop-up window. Only one exists at a time."""
+
+    def __init__(self, root: tkinter.Tk, settings: Settings) -> None:
+        self._root = root
+        self._settings = settings
+        self._window: tkinter.Toplevel | None = None
+        self._rnote: RnoteWindow | None = None
+        self._rect: Rect | None = None
+        self._watch: str | None = None
+        self._closer: str | None = None
+
+    @property
+    def is_open(self) -> bool:
+        return self._window is not None
+
+    def open(self, rnote: RnoteWindow) -> None:
+        window = tkinter.Toplevel(self._root, background=BACKGROUND)
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+
+        rows: Sequence[Sequence[Choice]] = (PENS, swatches())
+        columns = max(len(row) for row in rows)
+        for r, row in enumerate(rows):
+            for c, choice in enumerate(row):
+                self._target(window, choice).grid(row=r, column=c, padx=GAP // 2, pady=GAP // 2)
+        window.grid_columnconfigure(tuple(range(columns)), uniform="cells")
+        window.configure(padx=GAP, pady=GAP)
+
+        window.update_idletasks()
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        px, py = window.winfo_pointerxy()
+        x, y = px - width // 2, py - height // 2
+        if (monitor := monitor_at(px, py)) is not None:
+            x = min(max(x, monitor.x), monitor.x + monitor.width - width)
+            y = min(max(y, monitor.y), monitor.y + monitor.height - height)
+        window.geometry(f"{width}x{height}+{x}+{y}")
+        self._window, self._rnote, self._rect = window, rnote, Rect(x, y, width, height)
+        self._closer = self._root.after(int(AUTO_CLOSE.total_seconds() * 1000), self.close)
+        self._watch = self._root.after(50, self._close_if_pen_left)
+
+    def close(self) -> None:
+        for job in (self._watch, self._closer):
+            if job is not None:
+                self._root.after_cancel(job)
+        self._watch = self._closer = None
+        if self._window is not None:
+            self._window.destroy()
+        self._window = self._rnote = self._rect = None
+
+    def _close_if_pen_left(self) -> None:
+        if self._rect is None:
+            return
+        if not self._rect.contains(*self._root.winfo_pointerxy(), margin=CLOSE_MARGIN):
+            self.close()
+            return
+        self._watch = self._root.after(50, self._close_if_pen_left)
+
+    def _target(self, window: tkinter.Toplevel, choice: Choice) -> tkinter.Canvas:
+        canvas = tkinter.Canvas(
+            window,
+            width=CELL,
+            height=CELL,
+            background=BACKGROUND,
+            highlightthickness=3,
+            highlightbackground=BACKGROUND,
+            highlightcolor=HIGHLIGHT,
+            cursor="hand2",
+        )
+        inset = 6
+        if isinstance(choice, PenChoice):
+            icon, _, name = choice.label.partition("\n")
+            canvas.create_rectangle(
+                inset, inset, CELL - inset, CELL - inset, fill=TILE, outline=TILE
+            )
+            canvas.create_text(CELL // 2, CELL // 2 - 8, text=icon, fill=TEXT, font=("Sans", 18))
+            canvas.create_text(CELL // 2, CELL - 15, text=name, fill=TEXT, font=("Sans", 8))
+        elif choice.colour == TRANSPARENT:
+            step = (CELL - 2 * inset) // 4
+            for i in range(4):
+                for j in range(4):
+                    shade = "#9a9a9a" if (i + j) % 2 else "#d0d0d0"
+                    x0, y0 = inset + i * step, inset + j * step
+                    canvas.create_rectangle(x0, y0, x0 + step, y0 + step, fill=shade, width=0)
+        else:
+            canvas.create_rectangle(
+                inset, inset, CELL - inset, CELL - inset, fill=choice.colour, outline="#808080"
+            )
+
+        def highlight(on: bool) -> Callable[[tkinter.Event], None]:
+            colour = HIGHLIGHT if on else BACKGROUND
+            return lambda _event: canvas.configure(highlightbackground=colour)
+
+        canvas.bind("<Enter>", highlight(True))
+        canvas.bind("<Leave>", highlight(False))
+        canvas.bind("<ButtonRelease-1>", lambda _event: self._choose(choice))
+        return canvas
+
+    def _choose(self, choice: Choice) -> None:
+        rnote = self._rnote
+        self.close()
+        self._root.update_idletasks()
+        if rnote is None:
+            return
+        match choice:
+            case PenChoice(style=style):
+                rnote.set_pen_style(style)
+            case SwatchChoice(index=index):
+                rnote.choose_swatch(index)
+
+
+# --- Main --------------------------------------------------------------------
+
+
+def single_instance() -> object:
+    """Hold a lock so that only one copy runs; returns the open lock file."""
+    state_home = pathlib.Path(
+        os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local" / "state"
+    )
+    state_home.mkdir(parents=True, exist_ok=True)
+    lock = (state_home / "rnote-palette.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("rnote-palette is already running", file=sys.stderr)
+        sys.exit(0)
+    return lock
+
+
+def main(argv: Sequence[str]) -> int:
+    if len(argv) > 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    lock = single_instance()
+    try:
+        settings = load_settings(config_path())
+    except (ValueError, tomllib.TOMLDecodeError) as e:
+        notify(str(e))
+        return 2
+
+    listener = RawButtonListener()
+    detector = ClickDetector(settings.trigger_button)
+    root = tkinter.Tk()
+    root.withdraw()
+    palette = Palette(root, settings)
+
+    # The pen Rnote had selected, as of the last stroke or click.
+    last_pen: dict[RnoteWindow, str] = {}
+
+    def note_pen() -> None:
+        if detector.held or palette.is_open:
+            return  # Rnote may be showing the button's temporary pen
+        if (rnote := active_rnote_window()) is not None:
+            if (pen := rnote.selected_pen()) is not None:
+                last_pen[rnote] = pen
+
+    def on_events(*_args: object) -> None:
+        for event in listener.pending():
+            if detector.feed(event):
+                if palette.is_open:
+                    palette.close()
+                elif (rnote := active_rnote_window()) is not None:
+                    # Undo the button's temporary pen (see the docstring).
+                    rnote.set_pen_style(last_pen.get(rnote, FALLBACK_PEN))
+                    palette.open(rnote)
+            elif event.button == TIP_BUTTON and event.event == ButtonEvent.RELEASE:
+                root.after(int(SETTLE.total_seconds() * 1000), note_pen)
+
+    root.createfilehandler(listener.fileno(), tkinter.READABLE, on_events)
+
+    # Xlib can read events into its queue while doing something else, which
+    # wouldn't make the socket readable again, so also check now and then.
+    def poll() -> None:
+        on_events()
+        root.after(250, poll)
+
+    note_pen()
+    poll()
+    root.mainloop()
+    del lock
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

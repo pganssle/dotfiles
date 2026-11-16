@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Rnote pop-up palette
+Comment=Pen-button pop-up palette for Rnote; see ~/local/bin/rnote-palette
+Exec=sh -c "exec ~/local/bin/rnote-palette"
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

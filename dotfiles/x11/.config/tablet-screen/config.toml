@@ -64,3 +64,12 @@ half_fit = "crop-tablet"
 rotation = "cw"
 fit = "shrink-screen"  # a whole monitor would leave 2/3 of the tablet unused
 half_fit = "crop-tablet"  # leaves the bottom ~30% of the tablet unused
+
+# The pop-up palette for Rnote (~/local/bin/rnote-palette): clicking a pen
+# button without touching the pen down opens a palette of Rnote's pens and
+# colour swatches under the pen. Holding the button while drawing still does
+# whatever Rnote does with it. The swatch colours come from Rnote's own
+# settings. Changes take effect when rnote-palette is restarted (it starts at
+# login).
+[rnote_palette]
+button = 3  # the pen's upper side button (Rnote's temporary eraser)
