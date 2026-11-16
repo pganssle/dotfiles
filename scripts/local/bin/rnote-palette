@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # /// script
 # dependencies = [
-#   "pygobject",  # for AT-SPI; from Arch's python-gobject and at-spi2-core
+#   "pygobject",  # Arch's python-gobject, with at-spi2-core and gtk3
+#   "pycairo",  # Arch's python-cairo
 # ]
 # ///
 """A Krita-style pop-up palette for Rnote, opened from the pen's side button.
@@ -10,9 +11,10 @@ Rnote only has its pen and colour pickers at the edges of the window. This
 runs in the background and watches the tablet pen's upper side button (X
 button 3 by default). Rnote still gets the button as usual, so holding it while
 drawing still erases. But if the button is pressed and released without the
-pen touching down in between, and Rnote is the active window, a palette of
-Rnote's pens and colour swatches pops up under the pen. Moving the pen off the
-palette, or clicking the button again, closes it.
+pen touching down in between, and Rnote is the active window, a wheel of
+Rnote's colour swatches (the inner ring) and pens (around the outside) pops
+up around the pen. Tapping anything else, moving the pen away, or clicking
+the button again closes it.
 
 Rnote (0.14) has no keyboard shortcuts for its colour swatches, so:
   - pens are chosen with Rnote's own "pen-style" action, over D-Bus;
@@ -39,19 +41,24 @@ import dataclasses
 import datetime
 import enum
 import fcntl
+import math
 import os
 import pathlib
 import re
 import subprocess
 import sys
-import tkinter
 import tomllib
 from collections.abc import Callable, Iterator, Sequence
 
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi  # noqa: E402
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+import cairo  # noqa: E402
+from gi.repository import Atspi, Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 TIP_BUTTON = 1
 DEFAULT_TRIGGER_BUTTON = 3  # the pen's upper side button
@@ -61,17 +68,26 @@ FALLBACK_PEN = "brush"
 # How long after a click or stroke to look at which pen Rnote has selected.
 SETTLE = datetime.timedelta(milliseconds=150)
 AUTO_CLOSE = datetime.timedelta(seconds=10)
-# How far outside the palette the pen can wander before it closes.
+# How far outside the wheel the pen can wander before it closes.
 CLOSE_MARGIN = 40
-CELL = 64  # size of each target, in pixels
-GAP = 6
+
+# The wheel's layout, in pixels from its centre.
+COLOUR_INNER = 46  # the colour ring
+COLOUR_OUTER = 106
+WEDGE_GAP = 0.025  # radians, between swatches
+PEN_RING = 152  # the centres of the pens
+PEN_RADIUS = 36
+PEN_SLOP = 6  # how far outside a pen still counts as tapping it
+HOVER_GROW = 5
+WHEEL_RADIUS = PEN_RING + PEN_RADIUS + HOVER_GROW + 6
+WINDOW_SIZE = 2 * WHEEL_RADIUS + 2
+
 BACKGROUND = "#2b2b2b"
 TILE = "#454545"
+OUTLINE = "#808080"
 HIGHLIGHT = "#ff8c00"
 TEXT = "#f0f0f0"
 TRANSPARENT = "transparent"
-
-MONITOR_RE = re.compile(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)\s+(\S+)$")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -352,39 +368,6 @@ class ClickDetector:
         return False
 
 
-# --- The palette -------------------------------------------------------------
-
-
-@dataclasses.dataclass(frozen=True)
-class Rect:
-    x: int
-    y: int
-    width: int
-    height: int
-
-    def contains(self, x: int, y: int, margin: int = 0) -> bool:
-        return (
-            self.x - margin <= x < self.x + self.width + margin
-            and self.y - margin <= y < self.y + self.height + margin
-        )
-
-
-def monitor_at(x: int, y: int) -> Rect | None:
-    try:
-        listing = subprocess.run(
-            ("xrandr", "--listactivemonitors"), capture_output=True, text=True, check=True
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    for line in listing.splitlines()[1:]:
-        if match := MONITOR_RE.search(line.strip()):
-            width, height, mx, my, _ = match.groups()
-            rect = Rect(int(mx), int(my), int(width), int(height))
-            if rect.contains(x, y):
-                return rect
-    return None
-
-
 # --- Talking to Rnote --------------------------------------------------------
 
 XPROP_RE = re.compile(r'^(\w+)\(\w+\) = (?:"(.*)"|(\d+))$')
@@ -515,115 +498,253 @@ def notify(message: str) -> None:
     subprocess.run(("notify-send", "-i", "input-tablet", "Rnote palette", message))
 
 
-class Palette:
-    """The pop-up window. Only one exists at a time."""
+# --- The palette -------------------------------------------------------------
 
-    def __init__(self, root: tkinter.Tk, settings: Settings) -> None:
-        self._root = root
-        self._settings = settings
-        self._window: tkinter.Toplevel | None = None
+
+@dataclasses.dataclass(frozen=True)
+class Point:
+    x: float
+    y: float
+
+    def __sub__(self, other: "Point") -> "Point":
+        return Point(self.x - other.x, self.y - other.y)
+
+    def __abs__(self) -> float:
+        return math.hypot(self.x, self.y)
+
+
+CENTRE = Point(WINDOW_SIZE / 2, WINDOW_SIZE / 2)  # of the wheel, in its window
+
+
+def on_ring(radius: float, angle: float) -> Point:
+    """A point relative to the centre; angles are clockwise from straight up."""
+    return Point(radius * math.sin(angle), -radius * math.cos(angle))
+
+
+def slot_angle(index: int, count: int) -> float:
+    return 2 * math.pi * index / count
+
+
+@dataclasses.dataclass(frozen=True)
+class Wheel:
+    """Where everything is, relative to the centre of the wheel."""
+
+    pens: Sequence[PenChoice]
+    swatches: Sequence[SwatchChoice]
+
+    def pen_centre(self, index: int) -> Point:
+        return on_ring(PEN_RING, slot_angle(index, len(self.pens)))
+
+    def target_at(self, offset: Point) -> Choice | None:
+        distance = abs(offset)
+        if COLOUR_INNER <= distance <= COLOUR_OUTER and self.swatches:
+            angle = math.atan2(offset.x, -offset.y) % (2 * math.pi)
+            step = 2 * math.pi / len(self.swatches)
+            return self.swatches[round(angle / step) % len(self.swatches)]
+        for i, pen in enumerate(self.pens):
+            if abs(offset - self.pen_centre(i)) <= PEN_RADIUS + PEN_SLOP:
+                return pen
+        return None
+
+
+def rgb(colour: str) -> tuple[float, float, float]:
+    return tuple(int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5))  # type: ignore[return-value]
+
+
+def checkerboard() -> cairo.Pattern:
+    """The pattern Rnote uses for a fully transparent swatch."""
+    size = 8
+    tile = cairo.ImageSurface(cairo.FORMAT_RGB24, 2 * size, 2 * size)
+    cr = cairo.Context(tile)
+    cr.set_source_rgb(0.82, 0.82, 0.82)
+    cr.paint()
+    cr.set_source_rgb(0.6, 0.6, 0.6)
+    cr.rectangle(0, 0, size, size)
+    cr.rectangle(size, size, size, size)
+    cr.fill()
+    pattern = cairo.SurfacePattern(tile)
+    pattern.set_extend(cairo.EXTEND_REPEAT)
+    return pattern
+
+
+def draw_text(cr: cairo.Context, text: str, font: str, centre: Point) -> None:
+    layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(Pango.FontDescription.from_string(font))
+    layout.set_text(text, -1)
+    width, height = layout.get_pixel_size()
+    cr.move_to(centre.x - width / 2, centre.y - height / 2)
+    PangoCairo.show_layout(cr, layout)
+
+
+class Palette:
+    """The pop-up wheel, centred on the pen. Only one exists at a time.
+
+    The colour swatches make up the inner ring and the pens sit around the
+    outside, both clockwise from the top. Tapping one picks it; tapping
+    anywhere else, moving the pen away or clicking the side button again
+    closes the wheel.
+    """
+
+    def __init__(self) -> None:
+        self._window: Gtk.Window | None = None
         self._rnote: RnoteWindow | None = None
-        self._rect: Rect | None = None
-        self._watch: str | None = None
-        self._closer: str | None = None
+        self._wheel: Wheel | None = None
+        self._current_pen: str | None = None
+        self._hover: Choice | None = None
+        self._origin = Point(0, 0)  # the window's top left, on the screen
+        self._timers: set[int] = set()
 
     @property
     def is_open(self) -> bool:
         return self._window is not None
 
-    def open(self, rnote: RnoteWindow) -> None:
-        window = tkinter.Toplevel(self._root, background=BACKGROUND)
-        window.overrideredirect(True)
-        window.attributes("-topmost", True)
+    def open(self, rnote: RnoteWindow, current_pen: str | None) -> None:
+        display = Gdk.Display.get_default()
+        _, px, py = display.get_default_seat().get_pointer().get_position()
+        area = display.get_monitor_at_point(px, py).get_geometry()
+        x = min(max(px - WINDOW_SIZE // 2, area.x), area.x + area.width - WINDOW_SIZE)
+        y = min(max(py - WINDOW_SIZE // 2, area.y), area.y + area.height - WINDOW_SIZE)
 
-        rows: Sequence[Sequence[Choice]] = (PENS, swatches())
-        columns = max(len(row) for row in rows)
-        for r, row in enumerate(rows):
-            for c, choice in enumerate(row):
-                self._target(window, choice).grid(row=r, column=c, padx=GAP // 2, pady=GAP // 2)
-        window.grid_columnconfigure(tuple(range(columns)), uniform="cells")
-        window.configure(padx=GAP, pady=GAP)
+        window = Gtk.Window(type=Gtk.WindowType.POPUP)
+        if (visual := window.get_screen().get_rgba_visual()) is not None:
+            window.set_visual(visual)
+        window.set_app_paintable(True)
+        window.set_keep_above(True)
+        window.set_default_size(WINDOW_SIZE, WINDOW_SIZE)
+        window.move(x, y)
+        window.add_events(
+            Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+        )
+        window.connect("draw", self._draw)
+        window.connect("motion-notify-event", self._on_motion)
+        window.connect("leave-notify-event", lambda *_: self._set_hover(None))
+        window.connect("button-release-event", self._on_release)
 
-        window.update_idletasks()
-        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
-        px, py = window.winfo_pointerxy()
-        x, y = px - width // 2, py - height // 2
-        if (monitor := monitor_at(px, py)) is not None:
-            x = min(max(x, monitor.x), monitor.x + monitor.width - width)
-            y = min(max(y, monitor.y), monitor.y + monitor.height - height)
-        window.geometry(f"{width}x{height}+{x}+{y}")
-        self._window, self._rnote, self._rect = window, rnote, Rect(x, y, width, height)
-        self._closer = self._root.after(int(AUTO_CLOSE.total_seconds() * 1000), self.close)
-        self._watch = self._root.after(50, self._close_if_pen_left)
+        self._window, self._rnote = window, rnote
+        self._wheel = Wheel(PENS, swatches())
+        self._current_pen, self._hover = current_pen, None
+        self._origin = Point(x, y)
+        window.show_all()
+        self._close_unless(AUTO_CLOSE, lambda: False)
+        self._close_unless(datetime.timedelta(milliseconds=50), self._pen_is_near)
 
     def close(self) -> None:
-        for job in (self._watch, self._closer):
-            if job is not None:
-                self._root.after_cancel(job)
-        self._watch = self._closer = None
+        # Timers that have already finished are no longer in the set.
+        for timer in self._timers:
+            GLib.source_remove(timer)
+        self._timers = set()
         if self._window is not None:
             self._window.destroy()
-        self._window = self._rnote = self._rect = None
+        self._window = self._rnote = self._wheel = None
 
-    def _close_if_pen_left(self) -> None:
-        if self._rect is None:
-            return
-        if not self._rect.contains(*self._root.winfo_pointerxy(), margin=CLOSE_MARGIN):
+    def _close_unless(self, interval: datetime.timedelta, keep_open: Callable[[], bool]) -> None:
+        """Check keep_open() every interval, and close once it's false."""
+        timer = 0
+
+        def tick() -> bool:
+            if keep_open():
+                return GLib.SOURCE_CONTINUE
+            self._timers.discard(timer)
             self.close()
-            return
-        self._watch = self._root.after(50, self._close_if_pen_left)
+            return GLib.SOURCE_REMOVE
 
-    def _target(self, window: tkinter.Toplevel, choice: Choice) -> tkinter.Canvas:
-        canvas = tkinter.Canvas(
-            window,
-            width=CELL,
-            height=CELL,
-            background=BACKGROUND,
-            highlightthickness=3,
-            highlightbackground=BACKGROUND,
-            highlightcolor=HIGHLIGHT,
-            cursor="hand2",
-        )
-        inset = 6
-        if isinstance(choice, PenChoice):
-            icon, _, name = choice.label.partition("\n")
-            canvas.create_rectangle(
-                inset, inset, CELL - inset, CELL - inset, fill=TILE, outline=TILE
-            )
-            canvas.create_text(CELL // 2, CELL // 2 - 8, text=icon, fill=TEXT, font=("Sans", 18))
-            canvas.create_text(CELL // 2, CELL - 15, text=name, fill=TEXT, font=("Sans", 8))
-        elif choice.colour == TRANSPARENT:
-            step = (CELL - 2 * inset) // 4
-            for i in range(4):
-                for j in range(4):
-                    shade = "#9a9a9a" if (i + j) % 2 else "#d0d0d0"
-                    x0, y0 = inset + i * step, inset + j * step
-                    canvas.create_rectangle(x0, y0, x0 + step, y0 + step, fill=shade, width=0)
-        else:
-            canvas.create_rectangle(
-                inset, inset, CELL - inset, CELL - inset, fill=choice.colour, outline="#808080"
-            )
+        timer = GLib.timeout_add(int(interval.total_seconds() * 1000), tick)
+        self._timers.add(timer)
 
-        def highlight(on: bool) -> Callable[[tkinter.Event], None]:
-            colour = HIGHLIGHT if on else BACKGROUND
-            return lambda _event: canvas.configure(highlightbackground=colour)
+    def _pen_is_near(self) -> bool:
+        display = Gdk.Display.get_default()
+        _, px, py = display.get_default_seat().get_pointer().get_position()
+        return abs(Point(px, py) - self._origin - CENTRE) <= WHEEL_RADIUS + CLOSE_MARGIN
 
-        canvas.bind("<Enter>", highlight(True))
-        canvas.bind("<Leave>", highlight(False))
-        canvas.bind("<ButtonRelease-1>", lambda _event: self._choose(choice))
-        return canvas
+    def _target(self, event: Gdk.EventMotion | Gdk.EventButton) -> Choice | None:
+        if self._wheel is None:
+            return None
+        return self._wheel.target_at(Point(event.x, event.y) - CENTRE)
 
-    def _choose(self, choice: Choice) -> None:
-        rnote = self._rnote
+    def _set_hover(self, choice: Choice | None) -> None:
+        if choice != self._hover and self._window is not None:
+            self._hover = choice
+            self._window.queue_draw()
+
+    def _on_motion(self, _window: Gtk.Window, event: Gdk.EventMotion) -> bool:
+        self._set_hover(self._target(event))
+        return True
+
+    def _on_release(self, _window: Gtk.Window, event: Gdk.EventButton) -> bool:
+        if event.button != TIP_BUTTON:
+            return False
+        choice, rnote = self._target(event), self._rnote
         self.close()
-        self._root.update_idletasks()
         if rnote is None:
-            return
+            return True
         match choice:
             case PenChoice(style=style):
                 rnote.set_pen_style(style)
             case SwatchChoice(index=index):
                 rnote.choose_swatch(index)
+        return True
+
+    def _draw(self, _window: Gtk.Window, cr: cairo.Context) -> bool:
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        if self._wheel is None:
+            return True
+        cr.translate(CENTRE.x, CENTRE.y)
+
+        cr.new_path()
+        cr.arc(0, 0, WHEEL_RADIUS, 0, 2 * math.pi)
+        cr.set_source_rgba(*rgb(BACKGROUND), 0.92)
+        cr.fill()
+
+        count = len(self._wheel.swatches)
+        half = math.pi / count
+        for i, swatch in enumerate(self._wheel.swatches):
+            angle = slot_angle(i, count) - math.pi / 2  # cairo's 0 is to the right
+            hovered = swatch == self._hover
+            outer = COLOUR_OUTER + (HOVER_GROW if hovered else 0)
+            cr.new_path()
+            cr.arc(0, 0, outer, angle - half + WEDGE_GAP, angle + half - WEDGE_GAP)
+            cr.arc_negative(0, 0, COLOUR_INNER, angle + half - WEDGE_GAP, angle - half + WEDGE_GAP)
+            cr.close_path()
+            if swatch.colour == TRANSPARENT:
+                cr.set_source(checkerboard())
+            else:
+                cr.set_source_rgb(*rgb(swatch.colour))
+            cr.fill_preserve()
+            cr.set_source_rgb(*rgb(HIGHLIGHT if hovered else OUTLINE))
+            cr.set_line_width(3 if hovered else 1)
+            cr.stroke()
+
+        for i, pen in enumerate(self._wheel.pens):
+            centre = self._wheel.pen_centre(i)
+            hovered = pen == self._hover
+            radius = PEN_RADIUS + (HOVER_GROW if hovered else 0)
+            cr.new_path()  # or cairo joins it to the last text with a line
+            cr.arc(centre.x, centre.y, radius, 0, 2 * math.pi)
+            cr.set_source_rgb(*rgb(HIGHLIGHT if hovered else TILE))
+            cr.fill_preserve()
+            current = pen.style == self._current_pen
+            cr.set_source_rgb(*rgb(HIGHLIGHT if current else OUTLINE))
+            cr.set_line_width(3 if current else 1)
+            cr.stroke()
+            icon, _, name = pen.label.partition("\n")
+            cr.set_source_rgb(*rgb(TEXT))
+            draw_text(cr, icon, "Sans 18", Point(centre.x, centre.y - 7))
+            draw_text(cr, name, "Sans 8", Point(centre.x, centre.y + 17))
+
+        # The middle is where the pen starts; tapping it just closes the wheel.
+        cr.new_path()
+        cr.arc(0, 0, COLOUR_INNER - 8, 0, 2 * math.pi)
+        cr.set_source_rgb(*rgb(TILE))
+        cr.fill()
+        cr.set_source_rgb(*rgb(TEXT))
+        draw_text(cr, "✕", "Sans 14", Point(0, 0))
+        return True
 
 
 # --- Main --------------------------------------------------------------------
@@ -657,9 +778,7 @@ def main(argv: Sequence[str]) -> int:
 
     listener = RawButtonListener()
     detector = ClickDetector(settings.trigger_button)
-    root = tkinter.Tk()
-    root.withdraw()
-    palette = Palette(root, settings)
+    palette = Palette()
 
     # The pen Rnote had selected, as of the last stroke or click.
     last_pen: dict[RnoteWindow, str] = {}
@@ -678,22 +797,27 @@ def main(argv: Sequence[str]) -> int:
                     palette.close()
                 elif (rnote := active_rnote_window()) is not None:
                     # Undo the button's temporary pen (see the docstring).
-                    rnote.set_pen_style(last_pen.get(rnote, FALLBACK_PEN))
-                    palette.open(rnote)
+                    pen = last_pen.get(rnote, FALLBACK_PEN)
+                    rnote.set_pen_style(pen)
+                    palette.open(rnote, pen)
             elif event.button == TIP_BUTTON and event.event == ButtonEvent.RELEASE:
-                root.after(int(SETTLE.total_seconds() * 1000), note_pen)
+                GLib.timeout_add(int(SETTLE.total_seconds() * 1000), note_pen_once)
 
-    root.createfilehandler(listener.fileno(), tkinter.READABLE, on_events)
+    def note_pen_once() -> bool:
+        note_pen()
+        return GLib.SOURCE_REMOVE
 
+    def on_readable(*_args: object) -> bool:
+        on_events()
+        return GLib.SOURCE_CONTINUE
+
+    GLib.io_add_watch(listener.fileno(), GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN, on_readable)
     # Xlib can read events into its queue while doing something else, which
     # wouldn't make the socket readable again, so also check now and then.
-    def poll() -> None:
-        on_events()
-        root.after(250, poll)
+    GLib.timeout_add(250, on_readable)
 
     note_pen()
-    poll()
-    root.mainloop()
+    Gtk.main()
     del lock
     return 0
 
