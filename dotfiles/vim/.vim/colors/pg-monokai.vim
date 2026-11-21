@@ -26,7 +26,7 @@ hi Number guifg=#3187f0 guibg=NONE gui=NONE ctermfg=69 ctermbg=NONE cterm=NONE
 hi Identifier guifg=#aabcc1 guibg=NONE gui=NONE ctermfg=250 ctermbg=NONE cterm=NONE
 hi Keyword guifg=#dc3434 guibg=NONE gui=NONE ctermfg=167 ctermbg=NONE cterm=NONE
 hi Operator guifg=#dc3434 guibg=NONE gui=NONE ctermfg=167 ctermbg=NONE cterm=NONE
-hi ColorColumn ctermbg=5 guibg=#444444
+hi ColorColumn ctermbg=5 guibg=#2b2d38
 hi pythonStatement guifg=#dc3434 guibg=NONE gui=NONE ctermfg=167 ctermbg=NONE cterm=NONE
 hi pythonRepeat guifg=#dc3434 guibg=NONE gui=NONE ctermfg=167 ctermbg=NONE cterm=NONE
 hi pythonImport guifg=#dc3434 guibg=NONE gui=NONE ctermfg=167 ctermbg=NONE cterm=NONE
