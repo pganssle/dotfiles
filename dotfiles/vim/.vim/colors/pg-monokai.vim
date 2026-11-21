@@ -41,6 +41,6 @@ hi pythonBinNumber guifg=#3187f0 guibg=NONE gui=NONE ctermfg=69 ctermbg=NONE cte
 hi pythonFloat guifg=#3187f0 guibg=NONE gui=NONE ctermfg=69 ctermbg=NONE cterm=NONE
 hi pythonBuiltinObj guifg=#5eb9c4 guibg=NONE gui=bold ctermfg=74 ctermbg=NONE cterm=bold
 hi pythonBuiltinFunc guifg=#bcbcbc guibg=NONE gui=NONE ctermfg=250 ctermbg=NONE cterm=NONE
-hi pythonDocstring guifg=#218B97 guibg=NONE gui=NONE ctermfg=25 ctermbg=NONE cterm=NONE
+hi pythonDocstring guifg=#4fb3bf guibg=NONE gui=NONE ctermfg=73 ctermbg=NONE cterm=NONE
 
 hi SpellBad gui=undercurl guifg=#ff0000 guibg=NONE ctermfg=196 ctermbg=NONE cterm=underline
