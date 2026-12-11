@@ -1,0 +1,838 @@
+#!/usr/bin/python3
+"""Fuzzy-find tmux panes and Firefox tabs, then jump to the selected result.
+
+Usage: tmux-find [--history LINES]             (fzf picker, in a terminal)
+       tmux-find [--history LINES] gui [QUERY] (search bar, for a desktop hotkey)
+
+Type to search. Each whitespace-separated term must match the pane somewhere,
+and panes are ranked by where the terms matched:
+
+  1. the name of the agent session (Claude / Codex / omp) running in the pane,
+     which is what those programs set as the pane title;
+  2. the tmux session name, window name, pane title, command and directory;
+  3. the pane's contents, including scrollback.
+
+Tiers 1 and 2 match fuzzily (a substring, or failing that the letters in
+order, close together); tier 3 is a case-insensitive substring match.
+
+Enter raises the terminal window that already shows the pane's session,
+switching workspace if needed. If no terminal shows it (or the window cannot
+be found), the current tmux client switches to it instead; Ctrl-S always does
+that. The search bar is not in a tmux client, so there a new terminal is opened
+and attached to the session.
+
+The picker requires fzf and the search bar PyGObject (GTK 3); raising terminal
+windows requires xdotool (X11).
+
+The desktop search bar also searches Firefox tab titles and URLs through
+BroTab. Firefox results are ranked alongside tmux names; Enter activates the
+existing tab and its window. The terminal fzf picker searches tmux panes only.
+"""
+
+import argparse
+import dataclasses
+import functools
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import typing
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import Final
+
+import firefox_tabs
+
+# Foreground command names that mean "an agent is running here".
+AGENT_COMMANDS: Final[frozenset[str]] = frozenset({"claude", "codex", "omp"})
+FIELD_SEP: Final[str] = "␟"
+DEFAULT_HISTORY: Final[int] = 3000
+# A fuzzy match may be spread over at most this many times the term's length.
+MAX_FUZZY_SPREAD: Final[int] = 2
+MAX_PREVIEW_HITS: Final[int] = 8
+GUI_WIDTH: Final[int] = 900
+GUI_LIST_HEIGHT: Final[int] = 480
+GUI_MAX_ROWS: Final[int] = 40
+# Focus can bounce while the window manager maps the bar; losing it this soon
+# after start-up (in seconds) does not dismiss the bar.
+GUI_FOCUS_GRACE: Final[float] = 0.6
+GUI_TERMINAL: Final[tuple[str, ...]] = ("gnome-terminal", "--")
+GUI_CSS: Final[bytes] = b"""
+#tmux-find { border: 1px solid alpha(@theme_fg_color, 0.35); }
+#tmux-find entry { font-size: 20px; padding: 10px 12px; margin: 10px; }
+#tmux-find list row { padding: 6px 14px; }
+"""
+
+PANE_FORMAT: Final[str] = FIELD_SEP.join(
+    (
+        "#{pane_id}",
+        "#{session_name}",
+        "#{window_index}",
+        "#{window_name}",
+        "#{pane_index}",
+        "#{pane_title}",
+        "#{pane_current_command}",
+        "#{pane_current_path}",
+        "#{window_activity}",
+        "#{pane_tty}",
+    )
+)
+
+CYAN: Final[str] = "\x1b[36m"
+YELLOW: Final[str] = "\x1b[33m"
+BOLD: Final[str] = "\x1b[1m"
+DIM: Final[str] = "\x1b[2m"
+REVERSE: Final[str] = "\x1b[7m"
+RESET: Final[str] = "\x1b[0m"
+
+
+@dataclasses.dataclass(frozen=True)
+class Pane:
+    pane_id: str
+    session: str
+    window_index: str
+    window_name: str
+    pane_index: str
+    title: str
+    command: str
+    path: str
+    activity: int
+
+    @property
+    def is_agent(self) -> bool:
+        return self.command in AGENT_COMMANDS
+
+    @property
+    def agent_name(self) -> str | None:
+        return self.title if self.is_agent and self.title else None
+
+    @property
+    def short_path(self) -> str:
+        return self.path.replace(str(pathlib.Path.home()), "~", 1)
+
+    @property
+    def other_names(self) -> Sequence[str]:
+        names = (self.session, self.window_name, self.command, self.short_path)
+        return names if self.is_agent else (*names, self.title)
+
+    @property
+    def label(self) -> str:
+        """What to call the pane: its title, unless that is just a directory."""
+        if self.title and not self.title.endswith(self.short_path):
+            return self.title
+        return self.path.rpartition("/")[2] or self.path
+
+
+@dataclasses.dataclass(frozen=True)
+class Snapshot:
+    panes: Sequence[Pane]
+    contents: Mapping[str, str]
+
+    def dump(self, path: pathlib.Path) -> None:
+        data = {
+            "panes": [dataclasses.asdict(pane) for pane in self.panes],
+            "contents": dict(self.contents),
+        }
+        path.write_text(json.dumps(data))
+
+    @classmethod
+    def load(cls, path: pathlib.Path) -> typing.Self:
+        data = json.loads(path.read_text())
+        return cls(
+            panes=tuple(Pane(**pane) for pane in data["panes"]),
+            contents=data["contents"],
+        )
+
+
+def tmux(*args: str) -> str:
+    result = subprocess.run(
+        ["tmux", "-u", *args], capture_output=True, text=True, check=False
+    )
+    return result.stdout
+
+
+def _foreground_agents() -> Mapping[str, str]:
+    # Bubblewrap can remain the command tmux reports while the agent runs in
+    # its foreground process group. Ignore background jobs on the same tty.
+    result = subprocess.run(
+        ["ps", "-eo", "tty=,pgid=,tpgid=,comm="],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode:
+        return {}
+    agents: dict[str, set[str]] = {}
+    for line in result.stdout.splitlines():
+        fields = line.split(maxsplit=3)
+        if len(fields) != 4:
+            continue
+        tty, group, foreground_group, command = fields
+        if tty != "?" and group == foreground_group and command in AGENT_COMMANDS:
+            agents.setdefault(tty, set()).add(command)
+    return {tty: next(iter(commands)) for tty, commands in agents.items()
+            if len(commands) == 1}
+
+
+def list_panes() -> Sequence[Pane]:
+    rows = [line.split(FIELD_SEP)
+            for line in tmux("list-panes", "-a", "-F", PANE_FORMAT).splitlines()]
+    rows = [fields for fields in rows if len(fields) == 10]
+    agents = _foreground_agents() if any(fields[6] == "bwrap" for fields in rows) else {}
+
+    def parse() -> Iterator[Pane]:
+        for fields in rows:
+            pane = Pane(*fields[:8], activity=int(fields[8] or 0))
+            if pane.command == "bwrap":
+                command = agents.get(fields[9].removeprefix("/dev/"), pane.command)
+                pane = dataclasses.replace(pane, command=command)
+            yield pane
+
+    return tuple(parse())
+
+
+def capture_contents(panes: Sequence[Pane], history: int) -> Mapping[str, str]:
+    """Capture every pane's text (with scrollback) in one tmux invocation."""
+    if not panes:
+        return {}
+    marker = f"==tmux-find-{os.getpid()}-{time.time_ns()}=="
+    args: list[str] = []
+    for pane in panes:
+        args += ["capture-pane", "-p", "-J", "-S", f"-{history}"]
+        args += ["-t", pane.pane_id, ";", "display-message", "-p", marker, ";"]
+    chunks = tmux(*args[:-1]).split(marker + "\n")
+    return {
+        pane.pane_id: "\n".join(line for line in chunk.splitlines() if line.strip())
+        for pane, chunk in zip(panes, chunks)
+    }
+
+
+def take_snapshot(history: int) -> Snapshot:
+    panes = list_panes()
+    return Snapshot(panes=panes, contents=capture_contents(panes, history))
+
+
+def name_quality(term: str, text: str) -> int | None:
+    """How well a (lowercase) term matches a name; lower is better."""
+    low = text.lower()
+    index = low.find(term)
+    if index >= 0:
+        return 0 if index == 0 or not low[index - 1].isalnum() else 1
+    if len(term) < 3:
+        return None
+    pattern = "(?=(" + ".*?".join(re.escape(char) for char in term) + "))"
+    spread = min((len(m.group(1)) for m in re.finditer(pattern, low)), default=None)
+    if spread is None or spread > MAX_FUZZY_SPREAD * len(term):
+        return None
+    return 2 + spread - len(term)
+
+
+def best_quality(term: str, names: Sequence[str]) -> int | None:
+    qualities = (name_quality(term, name) for name in names)
+    return min((q for q in qualities if q is not None), default=None)
+
+
+@dataclasses.dataclass(frozen=True)
+class Match:
+    pane: Pane
+    tiers: Sequence[int]
+    quality: int
+    snippet: str | None
+
+    @property
+    def sort_key(self) -> tuple[int, int, int, bool, int]:
+        return (
+            max(self.tiers, default=0),
+            sum(self.tiers),
+            self.quality,
+            not self.pane.is_agent,
+            -self.pane.activity,
+        )
+
+
+def last_line_containing(term: str, content: str) -> str | None:
+    index = content.lower().rfind(term)
+    if index < 0:
+        return None
+    start = content.rfind("\n", 0, index) + 1
+    end = content.find("\n", index)
+    return content[start : end if end >= 0 else len(content)].strip()
+
+
+def match_pane(pane: Pane, terms: Sequence[str], content: str) -> Match | None:
+    tiers: list[int] = []
+    quality = 0
+    snippet: str | None = None
+    for term in terms:
+        agent = best_quality(term, (pane.agent_name,)) if pane.agent_name else None
+        other = best_quality(term, pane.other_names)
+        if agent is not None:
+            tiers.append(1)
+            quality += agent
+        elif other is not None:
+            tiers.append(2)
+            quality += other
+        elif (line := last_line_containing(term, content)) is not None:
+            tiers.append(3)
+            snippet = snippet or line
+        else:
+            return None
+    return Match(pane=pane, tiers=tuple(tiers), quality=quality, snippet=snippet)
+
+
+def search(snapshot: Snapshot, query: str) -> Sequence[Match]:
+    terms = tuple(query.lower().split())
+    matches = (
+        match_pane(pane, terms, snapshot.contents.get(pane.pane_id, ""))
+        for pane in snapshot.panes
+    )
+    return sorted((m for m in matches if m is not None), key=lambda m: m.sort_key)
+
+
+def format_match(match: Match) -> str:
+    pane = match.pane
+    location = f"{pane.session}:{pane.window_name}.{pane.pane_index}"
+    title_color = BOLD if pane.is_agent else ""
+    line = (
+        f"{CYAN}{location:<32}{RESET} {YELLOW}{pane.command:<6}{RESET} "
+        f"{title_color}{pane.label}{RESET}"
+    )
+    if match.snippet:
+        line += f"  {DIM}│ {match.snippet[:200]}{RESET}"
+    return f"{pane.pane_id}\t{line}"
+
+
+def cmd_query(snapshot_path: pathlib.Path, query: str) -> None:
+    snapshot = Snapshot.load(snapshot_path)
+    print("\n".join(format_match(match) for match in search(snapshot, query)))
+
+
+def highlight(line: str, terms: Sequence[str]) -> str:
+    pattern = "|".join(re.escape(term) for term in terms)
+    return re.sub(
+        pattern, lambda m: f"{REVERSE}{m.group(0)}{RESET}", line, flags=re.IGNORECASE
+    )
+
+
+def cmd_preview(snapshot_path: pathlib.Path, pane_id: str, query: str) -> None:
+    snapshot = Snapshot.load(snapshot_path)
+    pane = next((p for p in snapshot.panes if p.pane_id == pane_id), None)
+    if pane is None:
+        return
+    print(f"{CYAN}{pane.session}:{pane.window_name}.{pane.pane_index}{RESET}  {pane.path}")
+    match = match_pane(pane, tuple(query.lower().split()), snapshot.contents.get(pane_id, ""))
+    if match is not None and 3 in match.tiers:
+        content_terms = tuple(
+            term for term, tier in zip(query.lower().split(), match.tiers) if tier == 3
+        )
+        lines = snapshot.contents.get(pane_id, "").splitlines()
+        hits = [
+            line.strip()
+            for line in lines
+            if any(term in line.lower() for term in content_terms)
+        ]
+        print(f"{DIM}── {len(hits)} matching lines; the last few:{RESET}")
+        for line in hits[-MAX_PREVIEW_HITS:]:
+            print("  " + highlight(line[:300], content_terms))
+    print(f"{DIM}── current screen{RESET}")
+    sys.stdout.write(tmux("capture-pane", "-e", "-p", "-t", pane_id))
+
+
+def raise_terminal(client_tty: str) -> bool:
+    """Focus the X11 window of the terminal a tmux client is running in.
+
+    The terminal is identified by briefly giving it a unique title: the old
+    title is pushed on the terminal's title stack and popped again afterwards.
+    """
+    xdotool = shutil.which("xdotool")
+    if xdotool is None or not os.environ.get("DISPLAY"):
+        return False
+    nonce = f"tmux-find-{os.getpid()}-{time.time_ns()}"
+    try:
+        with open(client_tty, "wb", buffering=0) as tty:
+            tty.write(f"\x1b[22;0t\x1b]0;{nonce}\x07".encode())
+            window = ""
+            deadline = time.monotonic() + 1.0
+            while not window and time.monotonic() < deadline:
+                time.sleep(0.03)
+                window = subprocess.run(
+                    [xdotool, "search", "--name", nonce],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                ).stdout.strip()
+            tty.write(b"\x1b[23;0t")
+    except OSError:
+        return False
+    if not window:
+        return False
+    activate = [xdotool, "windowactivate", window.splitlines()[0]]
+    return subprocess.run(activate, check=False).returncode == 0
+
+
+def show_pane(pane_id: str, here: bool) -> bool:
+    """Select a pane and bring it up in a terminal that is already open.
+
+    Returns False if no terminal shows the pane's session and this process is
+    not in a tmux client that could switch to it.
+    """
+    session_id = tmux("display-message", "-p", "-t", pane_id, "#{session_id}").strip()
+    if not pane_id or not session_id:
+        sys.exit("tmux-find: no such pane")
+    tmux("select-window", "-t", pane_id, ";", "select-pane", "-t", pane_id)
+
+    in_tmux = bool(os.environ.get("TMUX"))
+    my_tty = tmux("display-message", "-p", "#{client_tty}").strip() if in_tmux else ""
+    clients = tmux("list-clients", "-t", session_id, "-F", "#{client_tty}").split()
+    if my_tty in clients:
+        return True
+    if not here and any(raise_terminal(tty) for tty in clients):
+        return True
+    if in_tmux:
+        tmux("switch-client", "-c", my_tty, "-t", pane_id)
+    return in_tmux
+
+
+def cmd_jump(pane_id: str, here: bool) -> None:
+    if not show_pane(pane_id, here):
+        os.execvp("tmux", ["tmux", "attach-session", "-t", pane_id])
+
+
+def row_markup(match: Match, escape: Callable[[str], str]) -> str:
+    pane = match.pane
+    named = pane.label == pane.title
+    title = pane.label if named else f"{pane.command} — {pane.label}"
+    details = f"Terminal · {pane.session} › {pane.window_name}  ·  {pane.short_path}"
+    markup = f"<b>{escape(title)}</b>\n<small><span alpha='70%'>{escape(details)}</span>"
+    if match.snippet:
+        markup += f"\n<tt>{escape(match.snippet[:300])}</tt>"
+    return markup + "</small>"
+
+
+@dataclasses.dataclass(frozen=True)
+class TabMatch:
+    tab: firefox_tabs.Tab
+    qualities: Sequence[int]
+
+    @property
+    def sort_key(self) -> tuple[int, int, int, bool, int]:
+        return (
+            2 if self.qualities else 0,
+            2 * len(self.qualities),
+            sum(self.qualities),
+            True,
+            0,
+        )
+
+
+def search_all(
+    snapshot: Snapshot, tabs: Sequence[firefox_tabs.Tab], query: str,
+    recent: Mapping[str, float] | None = None,
+) -> Sequence[Match | TabMatch]:
+    """Ranks terminal matches and Firefox titles/URLs in one result list."""
+    matches: list[Match | TabMatch] = list(search(snapshot, query))
+    terms = query.lower().split()
+    for tab in tabs:
+        qualities = tuple(best_quality(term, (tab.title, tab.url)) for term in terms)
+        if all(quality is not None for quality in qualities):
+            matches.append(TabMatch(tab, tuple(q for q in qualities if q is not None)))
+    recent = recent or {}
+    return sorted(matches, key=lambda match: (
+        max(match.tiers, default=0) if isinstance(match, Match)
+        else (2 if match.qualities else 0),
+        -recent.get(result_key(match), 0),
+        match.sort_key,
+    ))
+
+
+def result_key(match: Match | TabMatch) -> str:
+    """Identifies a pane or a tab within its running browser profile."""
+    if isinstance(match, Match):
+        return f"pane:{match.pane.session}:{match.pane.pane_id}"
+    tab = match.tab
+    return f"firefox:{tab.port}:{tab.mediator_pid}:{tab.tab_id}"
+
+
+def load_recent(path: pathlib.Path) -> Mapping[str, float]:
+    """Loads selection times, returning an empty history on first use."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict) or not all(
+        isinstance(key, str) and isinstance(value, (int, float))
+        for key, value in data.items()
+    ):
+        raise ValueError("expected a mapping of result IDs to selection times")
+    return data
+
+
+def remember_selection(path: pathlib.Path, match: Match | TabMatch) -> None:
+    """Atomically saves recent selections without storing titles or URLs."""
+    now = time.time()
+    recent = {key: value for key, value in load_recent(path).items()
+              if value > now - 30 * 86400}
+    recent[result_key(match)] = now
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     delete=False) as output:
+        json.dump(recent, output)
+        temporary = pathlib.Path(output.name)
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def result_markup(match: Match | TabMatch, escape: Callable[[str], str]) -> str:
+    """Formats a labelled terminal or browser search result."""
+    if isinstance(match, Match):
+        return row_markup(match, escape)
+    tab = match.tab
+    return (
+        f"<b>{escape(tab.title or tab.url)}</b>\n"
+        f"<small><span alpha='70%'>Firefox · {escape(tab.url)}</span></small>"
+    )
+
+
+def result_icon_names(match: Match | TabMatch) -> Sequence[str]:
+    """Returns themed icons in preference order for a result's foreground app."""
+    if isinstance(match, TabMatch):
+        return ("firefox", "web-browser")
+    command = pathlib.Path(match.pane.command).name
+    aliases = {
+        "vi": "vim", "view": "vim", "gvim": "vim",
+        "neovim": "nvim", "emacsclient": "emacs",
+        "python3": "python", "ipython": "python",
+        "top": "htop",
+    }
+    if command in ("bash", "zsh", "fish", "sh", "dash", "tmux"):
+        return ("org.gnome.Terminal", "utilities-terminal")
+    return (aliases.get(command, command), "org.gnome.Terminal", "utilities-terminal")
+
+
+@functools.cache
+def _icon_themes() -> Sequence[typing.Any]:
+    # GTK is loaded only by the graphical picker.
+    from gi.repository import Gtk
+
+    fallback = Gtk.IconTheme.new()
+    fallback.set_custom_theme("Papirus")
+    return (Gtk.IconTheme.get_default(), fallback)
+
+
+def result_widget(match: Match | TabMatch) -> typing.Any:
+    """Builds a result row with a foreground-app icon and searchable details."""
+    # GTK is optional for the terminal picker and pure search functions.
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk, Pango
+
+    themes = _icon_themes()
+    names = result_icon_names(match)
+    command = pathlib.Path(match.pane.command).name if isinstance(match, Match) else "firefox"
+    badges = {"claude": ("Cl", "#d99578"), "codex": (">_", "#80cbc4"),
+              "omp": ("omp", "#b9a0e8")}
+    if command in badges and not any(theme.has_icon(names[0]) for theme in themes):
+        text, color = badges[command]
+        icon = Gtk.Label()
+        icon.set_markup(f'<span foreground="{color}" size="large"><b>{text}</b></span>')
+    else:
+        info = next(
+            (info for name in names for theme in themes
+             if (info := theme.lookup_icon(name, 32, Gtk.IconLookupFlags.FORCE_SIZE))),
+            None,
+        )
+        icon = (Gtk.Image.new_from_pixbuf(info.load_icon()) if info is not None
+                else Gtk.Image.new_from_icon_name("utilities-terminal", Gtk.IconSize.DIALOG))
+    icon.set_size_request(36, 36)
+    icon.set_valign(Gtk.Align.START)
+    icon.set_tooltip_text("Firefox" if isinstance(match, TabMatch) else match.pane.command)
+    label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+    label.set_markup(result_markup(match, GLib.markup_escape_text))
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row.pack_start(icon, False, False, 0)
+    row.pack_start(label, True, True, 0)
+    return row
+
+
+def cmd_gui(history: int, initial_query: str) -> None:
+    import gi
+
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkX11", "3.0")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, GdkX11, GLib, Gtk, Pango
+
+    snapshot = take_snapshot(history)
+    recent_path = pathlib.Path(os.environ.get(
+        "XDG_STATE_HOME", str(pathlib.Path.home() / ".local/state")
+    )) / "tmux-find/recent.json"
+    try:
+        recent = load_recent(recent_path)
+    except (OSError, ValueError) as exc:
+        print(f"tmux-find: cannot load recent selections: {exc}", file=sys.stderr)
+        recent = {}
+    shown: list[Match | TabMatch] = []
+    browser = firefox_tabs.TabSnapshot()
+    activating = False
+    selection_moved = False
+    had_focus: list[bool] = []
+
+    window = Gtk.Window(title="tmux-find", name="tmux-find")
+    window.set_decorated(False)
+    window.set_keep_above(True)
+    window.set_skip_taskbar_hint(True)
+    window.set_resizable(False)
+    window.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+    window.set_position(Gtk.WindowPosition.CENTER)
+    css = Gtk.CssProvider()
+    css.load_from_data(GUI_CSS)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    entry = Gtk.Entry(placeholder_text="Search terminals and Firefox tabs…")
+    status = Gtk.Label(label="Loading Firefox tabs…", xalign=0)
+    status.set_ellipsize(Pango.EllipsizeMode.END)
+    status.set_margin_start(14)
+    status.set_margin_bottom(8)
+    listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.set_size_request(GUI_WIDTH, GUI_LIST_HEIGHT)
+    scroller.add(listbox)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.pack_start(entry, False, False, 0)
+    box.pack_start(scroller, True, True, 0)
+    box.pack_start(status, False, False, 0)
+    window.add(box)
+
+    def refresh(*_: object) -> None:
+        listbox.foreach(listbox.remove)
+        matches = search_all(snapshot, browser.tabs, entry.get_text(), recent)[:GUI_MAX_ROWS]
+        shown[:] = matches
+        for match in matches:
+            listbox.add(result_widget(match))
+        listbox.show_all()
+        listbox.select_row(listbox.get_row_at_index(0))
+        scroller.get_vadjustment().set_value(0)
+
+    def move(step: int) -> None:
+        nonlocal selection_moved
+        selection_moved = True
+        current = listbox.get_selected_row()
+        index = (current.get_index() if current else -1) + step
+        row = listbox.get_row_at_index(max(0, min(index, len(shown) - 1)))
+        if row is not None:
+            listbox.select_row(row)
+            area = row.get_allocation()
+            scroller.get_vadjustment().clamp_page(area.y, area.y + area.height)
+
+    def go(*_: object) -> None:
+        nonlocal activating
+        if activating:
+            return
+        row = listbox.get_selected_row()
+        if row is None:
+            return
+        selected = shown[row.get_index()]
+
+        def finish() -> bool:
+            try:
+                remember_selection(recent_path, selected)
+            except (OSError, ValueError) as exc:
+                print(f"tmux-find: cannot save recent selection: {exc}", file=sys.stderr)
+            Gtk.main_quit()
+            return False
+
+        if isinstance(selected, TabMatch):
+            activating = True
+            status.set_text("Switching to Firefox…")
+            entry.set_sensitive(False)
+            listbox.set_sensitive(False)
+
+            def activation_failed(message: str) -> bool:
+                nonlocal activating
+                activating = False
+                status.set_text(message)
+                entry.set_sensitive(True)
+                listbox.set_sensitive(True)
+                entry.grab_focus()
+                return False
+
+            def activate() -> None:
+                try:
+                    firefox_tabs.activate(selected.tab)
+                    firefox_tabs.focus_window(selected.tab)
+                except firefox_tabs.BrowserError as exc:
+                    GLib.idle_add(activation_failed, str(exc))
+                else:
+                    GLib.idle_add(finish)
+
+            threading.Thread(target=activate, daemon=True).start()
+            return
+        pane_id = selected.pane.pane_id
+        window.hide()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if not show_pane(pane_id, here=False):
+            subprocess.Popen(
+                [*GUI_TERMINAL, "tmux", "attach-session", "-t", pane_id],
+                start_new_session=True,
+            )
+        finish()
+
+    def on_key(_widget: object, event: typing.Any) -> bool:
+        control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        name = Gdk.keyval_name(event.keyval)
+        if name == "Escape":
+            Gtk.main_quit()
+        elif name in ("Down", "Tab") or (control and name == "n"):
+            move(1)
+        elif name in ("Up", "ISO_Left_Tab") or (control and name == "p"):
+            move(-1)
+        elif name == "Page_Down":
+            move(8)
+        elif name == "Page_Up":
+            move(-8)
+        else:
+            return False
+        return True
+
+    entry.connect("changed", refresh)
+    entry.connect("activate", go)
+    listbox.connect("row-activated", go)
+    window.connect("key-press-event", on_key)
+
+    def on_focus_out(*_: object) -> bool:
+        # Dismiss like a menu, but only once the bar has actually had focus.
+        if not activating and had_focus and time.monotonic() - started > GUI_FOCUS_GRACE:
+            Gtk.main_quit()
+        return False
+
+    def on_focus_in(*_: object) -> bool:
+        had_focus.append(True)
+        return False
+
+    def claim_focus() -> bool:
+        # The window manager may refuse focus to a window it did not see the
+        # user ask for; an explicit activation request gets past that.
+        gdk_window = window.get_window()
+        xdotool = shutil.which("xdotool")
+        if not activating and not window.is_active() and xdotool and isinstance(gdk_window, GdkX11.X11Window):
+            subprocess.run(
+                [xdotool, "windowactivate", str(gdk_window.get_xid())], check=False
+            )
+        return False
+
+    window.connect("focus-in-event", on_focus_in)
+    window.connect("focus-out-event", on_focus_out)
+    window.connect("destroy", Gtk.main_quit)
+    entry.set_text(initial_query)
+    entry.set_position(-1)
+    refresh()
+    window.show_all()
+    window.present()
+    entry.grab_focus_without_selecting()
+    started = time.monotonic()
+    GLib.idle_add(lambda: entry.select_region(-1, -1))
+    GLib.timeout_add(150, claim_focus)
+    GLib.timeout_add(450, claim_focus)
+
+    def receive_tabs(result: firefox_tabs.TabSnapshot) -> bool:
+        nonlocal browser
+        selected_row = listbox.get_selected_row()
+        selected = shown[selected_row.get_index()] if selected_row else None
+        browser = result
+        if result.errors:
+            status.set_text("Some Firefox tabs unavailable — " + result.errors[0])
+        elif result.tabs:
+            status.set_text(f"{len(snapshot.panes)} terminals · {len(result.tabs)} Firefox tabs")
+        else:
+            status.set_text("No Firefox tabs connected — enable BroTab in Firefox")
+        refresh()
+        if selection_moved and selected in shown:
+            listbox.select_row(listbox.get_row_at_index(shown.index(selected)))
+        return False
+
+    def load_tabs() -> None:
+        GLib.idle_add(receive_tabs, firefox_tabs.list_tabs())
+
+    threading.Thread(target=load_tabs, daemon=True).start()
+    Gtk.main()
+
+
+def cmd_ui(history: int) -> None:
+    fzf = shutil.which("fzf")
+    if fzf is None:
+        sys.exit("tmux-find: fzf is not installed")
+    me = shlex.quote(str(pathlib.Path(__file__).resolve()))
+    with tempfile.TemporaryDirectory(prefix="tmux-find-") as tmp:
+        snapshot_path = pathlib.Path(tmp) / "snapshot.json"
+        take_snapshot(history).dump(snapshot_path)
+        snap = shlex.quote(str(snapshot_path))
+        reload = f"reload({me} query {snap} {{q}})"
+        subprocess.run(
+            [
+                fzf,
+                "--disabled",
+                "--ansi",
+                "--delimiter=\t",
+                "--with-nth=2..",
+                "--layout=reverse",
+                "--prompt=pane> ",
+                "--header=enter: go to its terminal   ctrl-s: bring it to this one",
+                f"--bind=start:{reload}",
+                f"--bind=change:{reload}+first",
+                f"--bind=enter:become({me} jump {{1}})",
+                f"--bind=ctrl-s:become({me} jump --here {{1}})",
+                f"--preview={me} preview {snap} {{1}} {{q}}",
+                "--preview-window=down,60%",
+            ],
+            check=False,
+        )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
+    parser.add_argument(
+        "--history",
+        type=int,
+        default=DEFAULT_HISTORY,
+        help="lines of scrollback to search per pane (default: %(default)s)",
+    )
+    commands = parser.add_subparsers(dest="command")
+    query = commands.add_parser("query", help="internal: print ranked matches")
+    query.add_argument("snapshot", type=pathlib.Path)
+    query.add_argument("query", nargs="?", default="")
+    preview = commands.add_parser("preview", help="internal: preview a pane")
+    preview.add_argument("snapshot", type=pathlib.Path)
+    preview.add_argument("pane_id")
+    preview.add_argument("query", nargs="?", default="")
+    jump = commands.add_parser("jump", help="go to a pane, e.g. %%12")
+    jump.add_argument("--here", action="store_true")
+    jump.add_argument("pane_id", nargs="?", default="")
+    gui = commands.add_parser("gui", help="search bar window, for a desktop hotkey")
+    gui.add_argument("query", nargs="?", default="")
+    args = parser.parse_args()
+
+    match args.command:
+        case "query":
+            cmd_query(args.snapshot, args.query)
+        case "preview":
+            cmd_preview(args.snapshot, args.pane_id, args.query)
+        case "jump":
+            cmd_jump(args.pane_id, args.here)
+        case "gui":
+            cmd_gui(args.history, args.query)
+        case _:
+            cmd_ui(args.history)
+
+
+if __name__ == "__main__":
+    main()
