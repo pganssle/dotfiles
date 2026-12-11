@@ -9,6 +9,9 @@ description: >
 
 # Paul's Commit Messages
 
+Apply [general-writing](../general-writing/SKILL.md) for clarity, keeping the
+commit conventions and subject-line brevity specified here.
+
 Use this with `pganssle-writing-style`. That skill covers Paul's general prose
 voice; this one covers the narrower commit-message shape.
 
