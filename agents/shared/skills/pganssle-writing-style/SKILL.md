@@ -10,6 +10,10 @@ description: >
 
 # Writing in Paul's voice
 
+Apply [general-writing](../general-writing/SKILL.md) for the shared clarity
+baseline. This skill adds Paul's voice and register; preserve those choices
+when applying the baseline's revision checks.
+
 The target: a careful, senior professional thinking out loud — precise, honest
 about uncertainty, generous to the reader, never inflated. If a sentence reads
 like marketing copy or an LLM summary, cut it or rewrite it.

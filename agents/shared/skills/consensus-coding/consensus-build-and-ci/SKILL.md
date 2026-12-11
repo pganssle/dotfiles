@@ -63,6 +63,10 @@ Keep builds hermetic, supply chains pinned and automatically updated, packaging 
 
 ## 4. Documentation, Changelogs & Removals
 
+When drafting or revising prose, apply
+[general-writing](../../general-writing/SKILL.md) for clarity, preserving the
+project's technical terminology and required documentation formats.
+
 - **Stale-reference sweep on every deletion**: After deleting any symbol, CLI flag, config key, file, or workflow step, search the entire repository (source, tests, `BUILD`, CI YAML, `README.md`, docs) and clean up every remaining reference.
 - **Explain removed checks or caches**: Never silently delete a cache, fast path, guard check, or CI job. Document why it is no longer needed and provide before/after benchmark numbers when performance is involved.
 - **User-facing changelogs (`NEWS` / `CHANGELOG.md`)**: Write entries from the user's point of view, referencing public module and function names (`:mod:` / `:func:`), never private `_` implementation helpers.
