@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Run a command (normally a coding agent) in a mount namespace where the paths
+# listed in ~/.config/agent-mask/paths are hidden: directories become empty
+# read-only directories, files become unreadable. The command and
+# everything it spawns see the rest of the filesystem unchanged.
+#
+# Usage: agent-mask COMMAND [ARGS...]
+#        or symlink it as the command's own name earlier in PATH, e.g.
+#        /usr/local/bin/claude -> agent-mask; it then runs the next `claude`
+#        found in PATH.
+#
+# Side effect of bubblewrap: setuid programs (sudo, su) do not work inside.
+# Run the real binary by its full path for a session that needs them.
+
+set -euo pipefail
+
+readonly config="${XDG_CONFIG_HOME:-$HOME/.config}/agent-mask/paths"
+self="$(readlink -f -- "${BASH_SOURCE[0]}")"
+readonly self
+
+die() {
+    printf 'agent-mask: %s\n' "$*" >&2
+    exit 125
+}
+
+name="$(basename -- "$0")"
+if [[ "$name" == "$(basename -- "$self")" || "$name" == ",$(basename -- "$self")" ]]; then
+    (( $# > 0 )) || die "usage: agent-mask COMMAND [ARGS...]"
+    name="$1"
+    shift
+fi
+
+# Find the real command: the first match in PATH that is not this script.
+target=""
+if [[ "$name" == */* ]]; then
+    target="$name"
+else
+    IFS=: read -r -a path_dirs <<< "$PATH"
+    for dir in "${path_dirs[@]}"; do
+        candidate="${dir:-.}/$name"
+        if [[ -x "$candidate" && ! -d "$candidate" \
+              && "$(readlink -f -- "$candidate")" != "$self" ]]; then
+            target="$candidate"
+            break
+        fi
+    done
+fi
+[[ -n "$target" ]] || die "cannot find the real '$name' in PATH"
+
+# Fail closed: without the list, nothing would be hidden.
+[[ -r "$config" ]] || die "cannot read $config; refusing to start '$name' unmasked"
+
+mask_args=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" == "~/"* ]] && line="$HOME/${line#"~/"}"
+    [[ "$line" == /* ]] || die "$config: not an absolute path: $line"
+    if [[ ! -e "$line" ]]; then
+        printf 'agent-mask: warning: %s does not exist, nothing to hide\n' "$line" >&2
+        continue
+    fi
+    real="$(readlink -f -- "$line")"
+    if [[ -d "$real" ]]; then
+        mask_args+=(--tmpfs "$real" --remount-ro "$real")
+    else
+        mask_args+=(--ro-bind /dev/null "$real")
+    fi
+done < "$config"
+
+exec bwrap --dev-bind / / "${mask_args[@]}" -- "$target" "$@"
