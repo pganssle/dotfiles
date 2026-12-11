@@ -128,6 +128,29 @@ hunting for errors is a different reader, and the text is for the first one.
   suggests the opposite. “A hard mount is not a promise that every wait is
   unkillable” denies something no reader thought. Ask whether the term or
   the preceding text really invites the belief.
+- **Don't guess at the reader's misconceptions.** A writer who sets up a
+  wrong idea in order to knock it down (“Descriptors sound complicated, but
+  you've been using them all along”, “Python doesn't go straight to the file
+  system”) is predicting what the reader believes, and language models
+  predict this badly. One reader described the results as falling between
+  “A chicken is a bird, not a reptile” (it would never have occurred to
+  them) and “The interference is at 45 Hz, not at 57 Hz as you may have
+  suspected” (they had never thought about it enough to suspect anything).
+  The foil is there to give the sentence a contrast to push against, and the
+  reader can tell. Open with what the thing is or does. Address a
+  misconception only when you can point to its source: a misleading name,
+  the code the reader has just been shown, a claim earlier in the same
+  text, or something the reader actually said.
+- **Teach the correct thing without the wrong one beside it.** A false
+  statement paired with a true one costs more than the words. People tend
+  to remember both statements and store which one was true separately, and
+  that tag fades faster than the statements do. Weeks later the reader
+  recalls two opposite claims and has to guess, and the familiar-sounding
+  wrong one is easy to pick. For a reader who never held the wrong belief,
+  the text has introduced it. Spend the words on the correct account in
+  enough detail that it stands alone. The exception is the same as above: a
+  reader who demonstrably already holds the wrong belief needs it named so
+  they can replace it.
 - **Use the plain verb for the normal case.** “Can”, “may”, “can help” and
   “can suggest” are for things that happen some of the time, and the sentence
   should then say when. “A buffered write blocks when too many dirty pages
