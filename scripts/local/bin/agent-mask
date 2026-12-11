@@ -69,4 +69,16 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     fi
 done < "$config"
 
-exec bwrap --dev-bind / / "${mask_args[@]}" -- "$target" "$@"
+# Host root is unmapped in an unprivileged user namespace, so OpenSSH rejects
+# root-owned system configuration includes as owned by nobody. Read-only
+# snapshots have our mapped uid without changing ownership on the host.
+ssh_config_args=()
+for ssh_config in /etc/ssh/ssh_config /etc/ssh/ssh_config.d/*.conf; do
+    [[ -f "$ssh_config" ]] || continue
+    exec {ssh_config_fd}< "$ssh_config"
+    ssh_config_args+=(--perms "$(stat -Lc '%a' -- "$ssh_config")"
+        --ro-bind-data "$ssh_config_fd" "$(readlink -f -- "$ssh_config")")
+done
+
+# Apply the configured masks last so they also cover any configuration copies.
+exec bwrap --dev-bind / / "${ssh_config_args[@]}" "${mask_args[@]}" -- "$target" "$@"
