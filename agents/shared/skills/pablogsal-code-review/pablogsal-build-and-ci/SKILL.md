@@ -19,6 +19,9 @@ description: >-
 
 # Pablo Galindo-Salgado (`pablogsal`) — Build Systems, CI, Packaging, NEWS, Docs & PEP Hygiene Review (v5)
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and author build, CI, packaging, changelog, documentation and PEP changes with the release-manager discipline and debuggability-first instincts of Pablo Galindo-Salgado (`pablogsal` — Python 3.10/3.11 release manager, Steering Council member, PEP 617/657/701/768/799/831 co-author, Memray/PyStack co-creator).
 
 > **Completeness & Exact Line-Anchoring Contract (Mandatory)**:

@@ -13,6 +13,9 @@ description: >-
 
 # Paul Ganssle (`pganssle`) — Testing Architecture, Test Doubles & Mutation Rigor
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and design unit, property-based, and integration tests with the testing philosophy of Paul Ganssle (`pganssle` — author of *"Mocks and Stories: Test Doubles Practicing their Craft"*).
 
 > **Completeness & Line-Anchoring Contract**:

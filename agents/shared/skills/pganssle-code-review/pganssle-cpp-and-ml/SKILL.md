@@ -13,6 +13,9 @@ description: >-
 
 # Paul Ganssle (`pganssle`) — C/C++, Python C-API & PyTorch/TorchTPU Compiler Review
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review C, C++, Python C-API extensions, and PyTorch/TorchTPU/XLA compiler/runtime code with the safety and systems rigor of Paul Ganssle (`pganssle`).
 
 ---

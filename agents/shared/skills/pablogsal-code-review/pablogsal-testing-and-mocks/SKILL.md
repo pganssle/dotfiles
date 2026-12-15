@@ -19,6 +19,9 @@ description: >-
 
 # Pablo Galindo-Salgado (`pablogsal`) — Testing Rigor, GC/Refleak Hygiene & Test Validity Review (v5)
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and author tests with the regression discipline, interpreter-state hygiene, and *can-this-test-actually-fail* scepticism of Pablo Galindo-Salgado (`pablogsal`): CPython core developer and 3.10/3.11 release manager who treated red buildbots and flaky tests as release blockers, and co-maintainer of Memray/PyStack where every tracker bug ships with the integration test that reproduces it.
 
 > **Completeness & Exact Line-Anchoring Contract (Mandatory)**:

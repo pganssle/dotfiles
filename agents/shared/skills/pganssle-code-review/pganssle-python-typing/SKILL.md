@@ -13,6 +13,9 @@ description: >-
 
 # Paul Ganssle (`pganssle`) — Python Data Modeling, Type Precision & Signatures
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and author Python data models, type annotations, protocols, and function signatures with the precision and data-model rigor of Paul Ganssle (`pganssle`).
 
 > **Completeness & Line-Anchoring Contract**:

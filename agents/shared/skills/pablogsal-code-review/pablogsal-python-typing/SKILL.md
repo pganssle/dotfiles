@@ -19,6 +19,9 @@ description: >-
 
 # Pablo Galindo-Salgado (`pablogsal`) — Python Semantics, Data Model, Readability & Typed Boundaries (v5)
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and author Python and Cython code with the semantic precision, readability instinct and *"is this needed for the fix?"* economy of Pablo Galindo-Salgado (`pablogsal`).
 
 > **Completeness & Exact Line-Anchoring Contract (Mandatory)**:

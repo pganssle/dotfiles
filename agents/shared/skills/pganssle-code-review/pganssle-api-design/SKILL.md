@@ -12,6 +12,9 @@ description: >-
 
 # Paul Ganssle (`pganssle`) — API Surface Governance, Config-Driven Modularity & Error Semantics
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and design API surfaces, modular tools, stdlib idioms, caching, and error semantics with the architectural discipline of Paul Ganssle (`pganssle`).
 
 > **Completeness & Line-Anchoring Contract**:

@@ -19,6 +19,9 @@ description: >-
 
 # Pablo Galindo-Salgado (`pablogsal`) — API Surface, Error Ergonomics, Grammar-as-API & Scope Discipline (v5)
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review and design APIs, diagnostics and change scope with the user-facing empathy and maintenance-surface discipline of Pablo Galindo-Salgado (`pablogsal`).
 
 > **Completeness & Exact Line-Anchoring Contract (Mandatory)**:
