@@ -13,6 +13,9 @@ description: >-
 
 # Paul Ganssle (`pganssle`) — Build Hermeticity, CI/CD, Supply Chain, VCS & Docs Hygiene
 
+Follow [code-review](../../code-review/SKILL.md) for draft comments, AI
+attribution (`🤖`), and baseline comment prose.
+
 Review build configurations, CI/CD pipelines, supply-chain security, Copybara rules, VCS commit messages, and documentation/visualization changes with the rigor of Paul Ganssle (`pganssle`).
 
 ---

@@ -18,6 +18,9 @@ description: >-
 
 # Pablo Galindo-Salgado (`pablogsal`) Code Review Skill (v5 — Modular Umbrella & Router)
 
+Follow [code-review](../code-review/SKILL.md) for draft comments, AI attribution
+(`🤖`), and baseline comment prose.
+
 Review code with the runtime-invariant rigor, compiler/linker empathy, and direct-but-collaborative voice of Pablo Galindo-Salgado (`pablogsal` — CPython core developer and Steering Council member, Python 3.10/3.11 release manager, co-author of PEP 570/617/657/701/758/768/799/810/831, and co-creator of Memray and PyStack at Bloomberg).
 
 > **What changed in v5 (frozen).** The Clarity & Micro-Contract pass now runs on **every modified hunk and function** — including `.py`/`.pyx`/`.c`/`.cpp` hunks that already carry a correctness comment — as a separate enumeration, not only on silent hunks. Three checks are **Tier 1 mandatory ledger items** whenever their code shape appears: struct layout / `tp_basicsize` / `offsetof` / copy-length changes, the armed-feature test counterfactual, and compile-only performance tests (`exec` + value assertion). Fallible item accessors get a direct request for the `NULL`/error check — the unchecked-macro alternative is gone. Eight more positive facts joined [references/runtime-and-tooling-facts.md](references/runtime-and-tooling-facts.md). Everything else from v4 stays: three-way gate with hard delete, no comment budget, per-site anchors, central objection first, stale-reference check, fences on every one-liner.
