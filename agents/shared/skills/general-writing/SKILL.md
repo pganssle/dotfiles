@@ -249,6 +249,47 @@ writing or good pedagogy.”
 Being accurate and being complete are different goals. Aim for the first at
 the level the reader is working at.
 
+## Avoiding LLM failure modes
+
+Language models fall into recognizable rhetorical and formatting habits that
+make prose feel canned even when the facts are right. Watch for these when
+drafting and revising:
+
+- **Dramatic binary contrasts.** “It's not just X — it's Y” and “not merely X,
+  but Y” manufacture drama around ordinary claims. State Y directly.
+- **Superficial `-ing` participle tails.** Clauses tacked onto the end of a
+  concrete sentence (“…, underscoring its importance”, “…, ensuring smooth
+  adoption”, “…, fostering a culture of…”) inflate significance without adding
+  a fact. Cut them, or state the concrete consequence in a plain clause.
+- **Forced triads.** Grouping adjectives, verbs or examples into threes (“fast,
+  reliable and secure”) by habit makes prose sound templated. Use the number of
+  items the point actually calls for.
+- **Copula avoidance.** “Serves as”, “stands as”, “acts as”, “boasts” and
+  “features” dress up simple statements. Prefer “is”, “are” or “has”.
+- **Significance inflation and puffery.** Words like “pivotal”,
+  “transformative”, “seamless”, “robust”, “comprehensive”, “a testament to” and
+  “a cornerstone of” turn ordinary descriptions into press-release copy. Use
+  plain, specific language that fits the stakes.
+- **Throat-clearing, ladder transitions and mic-drop closers.** Cut openers
+  like “Here's the thing:”, “It's worth noting that” and “Let's dive in”,
+  stacked transitions (“Furthermore”, “Moreover”, “Additionally”), and dramatic
+  one-line sign-offs (“And that changes everything.”).
+- **Bold-lead bullet spam and decorative formatting.** In explanatory prose,
+  avoid prefixing every bullet with a bold micro-label (`- **Scalability:** …`),
+  decorating headings or bullets with emojis, or chopping a short piece into
+  micro-headings and horizontal rules.
+- **Template symmetry.** Giving every paragraph the same length or every
+  subsection the same three-sentence template reads as mechanical. Let each
+  section take the shape its content needs.
+- **Vague attributions.** Cut “experts agree”, “studies show” and “many
+  developers find”. Name the source, or state the claim on its own merits.
+- **Chatbot artifacts.** Strip interactive framing (“Certainly!”, “As
+  requested, here is…”, “I hope this helps!”), sycophantic openers (“Great
+  question!”) and unsolicited “Next steps” tails from standalone prose.
+- **Narrating *what* instead of explaining *why*.** When describing code,
+  changes or procedures, explain the intent, constraints and trade-offs rather
+  than walking through every line or step mechanically.
+
 ## Final revision
 
 Reread the draft as someone who doesn't already know what you meant. At each
