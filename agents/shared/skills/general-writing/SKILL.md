@@ -93,17 +93,14 @@ Use concrete, familiar words, and give a short example when it explains an
 abstraction faster than another definition would. An easier word is only
 better if it means the same thing.
 
-Cut ceremonial openings, generic praise and conclusions that repeat the body.
-Match emphasis to the stakes. Humor, idiom, contractions and sentences of
-different lengths are part of how people write, so keep them wherever the
-register allows.
+Humor, idiom, contractions and sentences of different lengths are part of how
+people write, so keep them wherever the register allows.
 
 When revising someone else's text, keep what it said: its qualifications,
 negations, scope and exceptions, and the line between what was observed, what
 explains it and what is recommended. “May” stays “may”, correlation stays
 correlation, and the person who did something stays in the sentence. Whether
 to add qualifications is a separate decision, covered in the next section.
-Never invent experiences to make the text sound human.
 
 ## Commit to the claim
 
@@ -266,14 +263,15 @@ drafting and revising:
   items the point actually calls for.
 - **Copula avoidance.** “Serves as”, “stands as”, “acts as”, “boasts” and
   “features” dress up simple statements. Prefer “is”, “are” or “has”.
-- **Significance inflation and puffery.** Words like “pivotal”,
-  “transformative”, “seamless”, “robust”, “comprehensive”, “a testament to” and
-  “a cornerstone of” turn ordinary descriptions into press-release copy. Use
-  plain, specific language that fits the stakes.
-- **Throat-clearing, ladder transitions and mic-drop closers.** Cut openers
-  like “Here's the thing:”, “It's worth noting that” and “Let's dive in”,
-  stacked transitions (“Furthermore”, “Moreover”, “Additionally”), and dramatic
-  one-line sign-offs (“And that changes everything.”).
+- **Significance inflation and puffery.** Cut generic praise and press-release
+  words like “pivotal”, “transformative”, “seamless”, “robust”,
+  “comprehensive”, “a testament to” and “a cornerstone of”. Match emphasis to
+  the stakes.
+- **Ceremonial framing, ladder transitions and hollow closers.** Cut
+  ceremonial openings (“Here's the thing:”, “It's worth noting that”, “Let's
+  dive in”), stacked transitions (“Furthermore”, “Moreover”, “Additionally”),
+  conclusions that repeat the body, and dramatic one-line sign-offs (“And that
+  changes everything.”).
 - **Bold-lead bullet spam and decorative formatting.** In explanatory prose,
   avoid prefixing every bullet with a bold micro-label (`- **Scalability:** …`),
   decorating headings or bullets with emojis, or chopping a short piece into
@@ -286,6 +284,8 @@ drafting and revising:
 - **Chatbot artifacts.** Strip interactive framing (“Certainly!”, “As
   requested, here is…”, “I hope this helps!”), sycophantic openers (“Great
   question!”) and unsolicited “Next steps” tails from standalone prose.
+- **Invented human experiences.** Never fabricate personal anecdotes or
+  experiences to make the text sound human.
 - **Narrating *what* instead of explaining *why*.** When describing code,
   changes or procedures, explain the intent, constraints and trade-offs rather
   than walking through every line or step mechanically.
