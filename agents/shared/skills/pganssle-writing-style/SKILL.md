@@ -157,7 +157,7 @@ Paul reaches for bulleted and numbered lists more readily than he'd like, so
 apply some friction here. A list earns its place when the items are genuinely
 parallel — competing options, enumerated findings, steps to reproduce, a
 differential of what does and doesn't trigger a bug — or genuinely ordered, for
-a numbered list. It does not earn its place when it is three consecutive
+a numbered list. It doesn't earn its place when it is three consecutive
 sentences with the connective tissue stripped out, which is what most bulleted
 lists actually are.
 
@@ -175,14 +175,14 @@ the substance justifies.
 ## The measured fingerprint
 
 If `~/Documents/Notes/writing_corpus/FINGERPRINT.md` exists, read it and apply
-it by default whenever you are writing as him — you do not need to be asked.
+it by default whenever you are writing as him — you don't need to be asked.
 This document describes the voice he is aiming for; that one measures what he
 actually does, derived from his corpus against control corpora of other people
 writing in the same settings. Where the two disagree, the measurement wins on
 mechanics (sentence length, how sentences open, contraction rate by register)
 and this document wins on judgement (what to say, how much to hedge, when to
 shut up). It also records which traits are register-dependent rather than
-constant, which is the part most likely to be got wrong from impression alone.
+constant, which is what's easiest to get wrong from impression alone.
 
 The same file has a section on writing so as *not* to be identifiable as him.
 Use that only on explicit request — if he asks for something anonymous,

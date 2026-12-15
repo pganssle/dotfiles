@@ -192,8 +192,9 @@ not”, “by itself”, “not a guarantee”, “not proof”, “is a reason 
 introduce such a clause. Apply the tests above to each one and keep those
 that pass.
 
-Real uncertainty is a different matter. If you could not verify something,
-or sources disagree, say so once, about that specific claim.
+Ordinary hedging (“usually”, “as far as I can tell”, “probably”) is enough for
+most uncertainty. You rarely need to flag that a detail is unverified; when it
+actually matters, a brief aside (“though I haven't checked this”) is plenty.
 
 ## Choose the level of detail
 
@@ -256,8 +257,8 @@ drafting and revising:
   but Y” manufacture drama around ordinary claims. State Y directly.
 - **Superficial `-ing` participle tails.** Clauses tacked onto the end of a
   concrete sentence (“…, underscoring its importance”, “…, ensuring smooth
-  adoption”, “…, fostering a culture of…”) inflate significance without adding
-  a fact. Cut them, or state the concrete consequence in a plain clause.
+  adoption”) inflate significance without adding a fact. Cut them, or state
+  the concrete consequence in a plain clause.
 - **Forced triads.** Grouping adjectives, verbs or examples into threes (“fast,
   reliable and secure”) by habit makes prose sound templated. Use the number of
   items the point actually calls for.
@@ -269,27 +270,27 @@ drafting and revising:
   warranted. Match emphasis to the stakes.
 - **Ceremonial framing, ladder transitions and hollow closers.** Cut
   throat-clearing preambles (“In this post I will describe…”, “Here's the
-  thing:”, “It's worth noting that”, “Let's dive in”), stacked transitions
-  (“Furthermore”, “Moreover”, “Additionally”), “In conclusion” summaries that
-  repeat the body, and dramatic one-line sign-offs (“And that changes
+  thing:”, “It's worth noting that”, “Let's dive in”) and stacked transitions
+  (“Furthermore”, “Moreover”, “Additionally”). Skip “In conclusion” summaries
+  that repeat the body and dramatic one-line sign-offs (“And that changes
   everything.”).
 - **Bold-lead bullet spam and decorative formatting.** In explanatory prose,
   avoid prefixing every bullet with a bold micro-label (`- **Scalability:** …`),
-  decorating headings or bullets with emojis, padding out thin points, or
-  over-structuring a short piece with micro-headings and horizontal rules.
+  decorating headings or bullets with emojis, or over-structuring a short
+  piece with micro-headings and horizontal rules.
 - **Template symmetry.** Giving every paragraph the same length or every
   subsection the same three-sentence template reads as mechanical. Let each
-  section take the shape its content needs.
-- **Vague attributions.** Cut “experts agree”, “studies show” and “many
-  developers find”. Name the source, or state the claim on its own merits.
+  section take the shape its content needs, without padding out thin points.
+- **Vague attributions.** Cut “experts agree” and “studies show”. Name the
+  source, or state the claim on its own merits.
 - **Chatbot artifacts.** Strip interactive framing (“Certainly!”, “As
-  requested, here is…”, “I hope this helps!”), sycophantic openers (“Great
-  question!”) and unsolicited “Next steps” tails from standalone prose.
+  requested…”, “I hope this helps!”), sycophantic openers (“Great question!”)
+  and unsolicited “Next steps” tails from standalone prose.
 - **Invented human experiences.** Never fabricate personal anecdotes or
   experiences to make the text sound human.
-- **Narrating *what* instead of explaining *why*.** When describing code,
-  changes or procedures, explain the intent, constraints and trade-offs rather
-  than walking through every line or step mechanically.
+- **Narrating *what* instead of explaining *why*.** When describing code or a
+  change, explain the intent and trade-offs rather than walking through every
+  line mechanically.
 
 ## Final revision
 
