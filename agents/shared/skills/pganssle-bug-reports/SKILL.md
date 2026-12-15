@@ -12,6 +12,9 @@ description: >
 
 # Structuring a bug report the way Paul does
 
+Follow [general-writing](../general-writing/SKILL.md) for the prose. The
+reproducer, technical details and report structure below take precedence.
+
 A good report lets the maintainer reproduce the problem from a single paste
 and understand it without asking follow-ups. Lead with the concrete; explain
 only as much as the bug earns.
@@ -53,7 +56,7 @@ structure below yourself.
 
 ## Formatting conventions
 - For bug reports and PR descriptions, keep each prose paragraph or list item
-  on one physical line and let the hosting platform soft-wrap it. Do not
+  on one physical line and let the hosting platform soft-wrap it. Don't
   hard-wrap prose. Preserve line breaks and indentation inside code blocks.
 - Fenced code blocks with language hints (```python, ```toml, ```console).
 - Put long tracebacks and logs inside a `<details>` block so the report stays

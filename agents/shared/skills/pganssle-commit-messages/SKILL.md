@@ -9,6 +9,9 @@ description: >
 
 # Paul's Commit Messages
 
+Follow [general-writing](../general-writing/SKILL.md) for the prose, within
+the commit conventions and subject-line length below.
+
 Use this with `pganssle-writing-style`. That skill covers Paul's general prose
 voice; this one covers the narrower commit-message shape.
 
@@ -19,7 +22,7 @@ for project-local conventions:
 
 - Keep required prefixes and issue markers, e.g. `GH-103944: ...`,
   `bpo-40503: ...`, `[TorchTPU] ...`.
-- Keep repo-generated trailers only when the repo already requires them. Do not
+- Keep repo-generated trailers only when the repo already requires them. Don't
   invent trailers such as `PiperOrigin-RevId`, `Co-authored-by`, or
   `Automerge-Triggered-By`.
 - Match the repository's release/changelog idioms for mechanical commits.
@@ -45,8 +48,8 @@ Use scope only when it is naturally part of the repo's history. Avoid generic
 summary words like "Improve" unless the change is documentation, cleanup, or
 there is no more precise verb.
 
-Do not force Conventional Commits unless the repository already uses them. Do
-not add a period to the subject unless the local history does.
+Don't force Conventional Commits unless the repository already uses them. Don't
+add a period to the subject unless the local history does.
 
 ## Body Shape
 
@@ -95,8 +98,8 @@ causes:
 - `This probably does not solve the root issue, but ...` for mitigations.
 - `We can revert if it does` for low-risk operational changes.
 
-Do not dramatize. If the change is a workaround, call it a workaround. If it is
-temporary, say why it is temporary. If the user-facing behavior does not change,
+Don't dramatize. If the change is a workaround, call it a workaround. If it is
+temporary, say why it is temporary. If the user-facing behavior doesn't change,
 say that if it helps future readers understand why the commit exists.
 
 ## Common Patterns
@@ -165,12 +168,10 @@ string rather than a list, which is supported by the `setup.py` interface.
 
 ## Avoid
 
-- Do not write marketing copy: no "seamless", "robust", "comprehensive", or
-  generic value claims unless the diff specifically justifies them.
-- Do not over-structure with headings like "Problem" and "Solution" unless the
+- Don't over-structure with headings like "Problem" and "Solution" unless the
   local repo already does that.
-- Do not summarize every file touched.
-- Do not make the body a PR description if the subject plus one paragraph is
+- Don't summarize every file touched.
+- Don't make the body a PR description if the subject plus one paragraph is
   enough.
-- Do not hide uncertainty. Prefer a clear "apparently" or "as far as I can
+- Don't hide uncertainty. Prefer a clear "apparently" or "as far as I can
   tell" to a confident but unsupported root cause.
