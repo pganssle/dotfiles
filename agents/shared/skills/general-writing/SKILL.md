@@ -104,93 +104,58 @@ to add qualifications is a separate decision, covered in the next section.
 
 ## Commit to the claim
 
-Explanatory prose goes wrong in a recognizable way when the writer starts
-defending the text instead of informing the reader. The symptom is a clause
-that denies something nobody claimed:
+Explanatory prose goes wrong when the writer starts defending the text against
+an imagined critic instead of informing the reader:
 
 > A rough 100 µs read estimate is useful for reasoning, not a guarantee for a
 > particular device.
 >
-> A spike's duration can suggest where to investigate. These timings are
-> clues, not diagnoses.
->
 > `perf sched` can reveal the interval between becoming runnable and running;
 > switch counts alone do not show that interval.
->
-> If the queue fills, the hot path must wait, reject work or drop something;
-> a queue alone does not remove that decision.
 
-Each of these answers an imagined critic. The actual reader already takes an
-estimate as an estimate and a rule of thumb as a rule of thumb. As one reader
-put it about the first example: “No one takes your stuff as a contract. Look
-how humans use ‘for example’ and other specificity signals instead.” The
-clause tells that reader nothing, and a page of them reads as defensive.
-
-The habit is strongest when the task is to fact-check, to review, or to
-“avoid overclaiming”. Attaching a disclaimer or weakening a verb is the
-cheapest way to make a sentence impossible to fault, and it needs no knowledge
-of the subject. Write for the person learning from the text. A reviewer
-hunting for errors is a different reader, and the text is for the first one.
+Readers already take an estimate as an estimate. Attaching disclaimers or
+weakening verbs is especially tempting when fact-checking or reviewing, because
+it makes a sentence hard to fault without adding knowledge. Write for the
+person learning from the text, not a critic hunting for loopholes.
 
 - **Say what is true, in the positive.** State what the thing does show, do
-  or cost. “`perf sched` records how long each thread waited to run; the
-  switch counts in `/proc` only say how often it was switched out.” “Decide
-  what the hot path does when the queue fills: wait, reject or drop.”
-- **Scope a claim the way people do**, with one ordinary word or one case:
-  “usually”, “about”, “by default”, “on most servers”, “for example, on an
-  NVMe drive”. “A 200 ms spike usually means a retransmission timeout” is
-  committed and honest. “Around 200 ms can suggest timeout-based loss
-  recovery” hedges twice and says less.
-- **A caveat has to name its case.** Before writing one, finish the sentence
-  “for example, when …” with the specific situation in which the claim fails
-  and what happens then. If you can, write that: “about 100 µs, and several
-  times that on a SATA drive”. If you can't name the case, you have nothing
-  to tell the reader. Delete the caveat, or go and find the case.
+  or cost: “`perf sched` records how long each thread waited to run; the
+  switch counts in `/proc` only say how often it was switched out.”
+- **Scope a claim the way people do**, with one ordinary word or case
+  (“usually”, “about”, “by default”, “for example, on an NVMe drive”). “A
+  200 ms spike usually means a retransmission timeout” beats “Around 200 ms
+  can suggest timeout-based loss recovery”, which hedges twice and says less.
+- **A caveat has to name its case.** Finish “for example, when …” with the
+  specific situation where the claim fails and write that (“about 100 µs, and
+  several times that on a SATA drive”). If you can't name a concrete case,
+  delete the caveat.
 - **Deny only what the reader might believe.** “The `inline` keyword does not
-  tell the compiler to inline a call” earns its negation, because the name
+  tell the compiler to inline a call” earns its negation because the name
   suggests the opposite. “A hard mount is not a promise that every wait is
-  unkillable” denies something no reader thought. Ask whether the term or
-  the preceding text really invites the belief.
-- **Don't guess at the reader's misconceptions.** A writer who sets up a
-  wrong idea in order to knock it down (“Descriptors sound complicated, but
-  you've been using them all along”, “Python doesn't go straight to the file
-  system”) is predicting what the reader believes, and language models
-  predict this badly. One reader described the results as falling between
-  “A chicken is a bird, not a reptile” (it would never have occurred to
-  them) and “The interference is at 45 Hz, not at 57 Hz as you may have
-  suspected” (they had never thought about it enough to suspect anything).
-  The foil is there to give the sentence a contrast to push against, and the
-  reader can tell. Open with what the thing is or does. Address a
-  misconception only when you can point to its source: a misleading name,
-  the code the reader has just been shown, a claim earlier in the same
-  text, or something the reader actually said.
-- **Teach the correct thing without the wrong one beside it.** A false
-  statement paired with a true one costs more than the words. People tend
-  to remember both statements and store which one was true separately, and
-  that tag fades faster than the statements do. Weeks later the reader
-  recalls two opposite claims and has to guess, and the familiar-sounding
-  wrong one is easy to pick. For a reader who never held the wrong belief,
-  the text has introduced it. Spend the words on the correct account in
-  enough detail that it stands alone. The exception is the same as above: a
-  reader who demonstrably already holds the wrong belief needs it named so
-  they can replace it.
-- **Use the plain verb for the normal case.** “Can”, “may”, “can help” and
-  “can suggest” are for things that happen some of the time, and the sentence
-  should then say when. “A buffered write blocks when too many dirty pages
-  have built up” is better than “a buffered write can block”.
+  unkillable” denies something no reader thought.
+- **Don't guess at the reader's misconceptions.** Open with what the thing is
+  or does instead of setting up a foil to knock down (“Descriptors sound
+  complicated, but…”). Address a misconception only when you can point to its
+  source: a misleading name, code just shown, an earlier claim in the text, or
+  something the reader actually said.
+- **Teach the correct thing without the wrong one beside it.** Pairing a false
+  claim with a true one often leaves readers remembering both and forgetting
+  which was negated. State the correct account cleanly unless the reader
+  already holds the wrong belief and needs it replaced.
+- **Use the plain verb for the normal case.** Reserve “can”, “may”, “can help”
+  and “can suggest” for conditional behavior, and say when it happens: “A
+  buffered write blocks when too many dirty pages have built up” beats “a
+  buffered write can block”.
 - **Correct an overstatement by replacing it.** If “always” is wrong and the
-  truth is “on x86” or “by default”, write that. Keeping the overstatement
-  and attaching “though this depends on the workload” corrects nothing, and
-  neither does ending each paragraph by telling the reader to measure.
-- **Try deleting the clause.** If no reader would act differently without
-  it, leave it deleted.
+  truth is “on x86” or “by default”, write that instead of keeping the
+  overstatement and tacking on “though this depends on the workload”.
+- **Try deleting the clause.** If no reader would act differently without it,
+  leave it out.
 
-When rereading a draft, look again at any sentence containing “alone does
-not”, “by itself”, “not a guarantee”, “not proof”, “is a reason to … , not
-…”, “does not necessarily”, “merely because”, “depends on the workload”,
-“rather than a universal …”, or a closing “…, not Y”. These phrasings often
-introduce such a clause. Apply the tests above to each one and keep those
-that pass.
+When rereading a draft, check sentences containing “alone does not”, “by
+itself”, “not a guarantee”, “not proof”, “is a reason to … , not …”, “does not
+necessarily”, “merely because”, “depends on the workload”, “rather than a
+universal …”, or a closing “…, not Y”, and cut any that fail the tests above.
 
 Ordinary hedging (“usually”, “as far as I can tell”, “probably”) is enough for
 most uncertainty. You rarely need to flag that a detail is unverified; when it
@@ -199,50 +164,32 @@ actually matters, a brief aside (“though I haven't checked this”) is plenty.
 ## Choose the level of detail
 
 An explanation works at one level of a subject, and a statement that is true
-at that level is the right statement. “The Earth goes around the Sun” is how
-to think about the solar system until the reader needs barycenters. The same
-goes for “if you access `NULL`, your program will exit immediately” in an
-introduction to C. Both are wrong one layer down, and so is the layer below
-that. As one reader put it: “Truth comes in layers. All models are wrong,
-but some are useful... Being constantly reminded that there's some pedantic
-reason that something might not be completely 100% accurate is not good
-writing or good pedagogy.”
+at that level is the right statement (“if you access `NULL`, your program will
+exit immediately” in an intro to C). Constantly qualifying a useful model for
+edge cases one layer down makes prose harder to learn from.
 
 - **Pick the layer from what the reader will do with the text.** A
-  simplification is wrong for this reader only if acting on it would mislead
-  them: they would call the wrong function, expect the wrong result, or
-  build the next idea on it and get stuck. If the exception only shows up a
-  layer further down than the text goes, leave it out.
+  simplification is wrong only if acting on it would mislead them into calling
+  the wrong thing, expecting the wrong result, or getting stuck on the next
+  step. Leave deeper exceptions out.
 - **Don't mix layers in one sentence.** “Dereferencing `NULL` has undefined
-  behavior. It commonly causes a segmentation fault, but C does not
-  guarantee an immediate exit” gives the newcomer the standard-lawyer's
-  answer to a question they haven't asked. If the deeper layer matters, it
-  gets its own passage later, introduced as the next thing to learn.
-- **Separate errors from simplifications when checking facts.** A wrong
-  name, number, version or direction is an error and gets fixed. A loose
-  verb, a rounded figure, or an “all” that has two exceptions nobody meets
-  is a simplification. Fixing those makes the text more defensible and
-  harder to learn from. The same care applies when briefing a reviewer:
-  asked to find “overgeneralizations” or “dropped qualifications”, a
-  reviewer will report every useful simplification as a defect.
-- **Give each idea room.** A reader absorbs about one new idea per sentence
-  or two. Human writers restate, give the reason, and move on: “Because the
-  garbage collection algorithm is a lot more complicated than the reference
-  counter, it doesn't happen all the time. If it did, then it would consume
-  a vast amount of CPU resources.” That is one idea in two sentences with no
-  numbers, and it is easy to read. A paragraph in which every sentence
-  carries a new exact fact (“Three bytes are the length, one is the type,
-  one is for flags, and the last four are the stream ID with the top bit
-  unused”) is correct and hard to digest. Keep the facts the reader needs
-  for the point being made and leave the rest to the reference
-  documentation.
-- **Stop when the point is made.** Don't end on a sentence that reassures
-  the reader about something they weren't worried about (“Python calls still
-  keep their frames and recursion behavior”), a flat summary of what was
-  just said (“That is the whole header”), or a definition by what the thing
-  isn't (“It doesn't know what a table is”). These are the same defensive
-  habit as the clauses in the previous section, moved to the end of the
-  paragraph.
+  behavior. It commonly causes a segmentation fault, but C does not guarantee
+  an immediate exit” answers a standard-lawyer's question a newcomer hasn't
+  asked. If the deeper layer matters, introduce it later in its own passage.
+- **Separate errors from simplifications when checking facts.** Fix wrong
+  names, numbers, versions and directions; leave useful simplifications (a
+  rounded figure, a loose verb, rare exceptions) alone. Don't brief reviewers
+  to hunt for “overgeneralizations” or “dropped qualifications”, or they will
+  flag useful simplifications as defects.
+- **Give each idea room.** Readers absorb about one new idea per sentence or
+  two. Restate or give the reason before moving on, instead of packing every
+  sentence with exact specs (“Three bytes are the length, one is the type, one
+  is for flags, and the last four are the stream ID…”). Keep the facts needed
+  for the point and leave the rest to reference docs.
+- **Stop when the point is made.** Cut trailing sentences that reassure the
+  reader about something they weren't worried about, repeat what was just said
+  (“That is the whole header”), or define a thing by what it isn't (“It
+  doesn't know what a table is”).
 
 Being accurate and being complete are different goals. Aim for the first at
 the level the reader is working at.

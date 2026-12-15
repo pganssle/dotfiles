@@ -106,6 +106,36 @@ about connecting sentences:
 The rules about stable names, honest uncertainty, keeping scope and fitting
 the genre come from editorial judgment. None of these studies tested them.
 
+## Defensive caveats, misconceptions and layers
+
+The rules in `Commit to the claim` and `Choose the level of detail` come from
+editorial review of LLM technical explanations rather than controlled studies.
+A few recurring reader observations behind them:
+
+- **Defensive disclaimers:** Readers already treat an estimate as an estimate
+  (“No one takes your stuff as a contract. Look how humans use ‘for example’
+  and other specificity signals instead.”). Clauses like “These timings are
+  clues, not diagnoses” or “a queue alone does not remove that decision”
+  answer an imagined critic rather than informing the reader.
+- **Guessed misconceptions:** Language models predict reader beliefs poorly,
+  producing foils that fall between “A chicken is a bird, not a reptile” (it
+  would never have occurred to the reader) and “The interference is at 45 Hz,
+  not at 57 Hz as you may have suspected” (they never suspected anything).
+- **Negation and memory:** Pairing a false statement with a true one tends to
+  leave readers remembering both claims while forgetting the truth tag faster
+  than the claims themselves, which can plant a misconception the reader never
+  held.
+- **Truth in layers:** “Truth comes in layers. All models are wrong, but some
+  are useful... Being constantly reminded that there's some pedantic reason
+  that something might not be completely 100% accurate is not good writing or
+  good pedagogy.” (“The Earth goes around the Sun” works until the reader
+  needs barycenters.)
+- **Pacing:** Human writers restate and give the reason (“Because the garbage
+  collection algorithm is a lot more complicated than the reference counter,
+  it doesn't happen all the time. If it did, then it would consume a vast
+  amount of CPU resources.”) rather than packing a new exact fact into every
+  sentence.
+
 ## Evaluating future changes
 
 Judge a draft by whether the intended reader can find the main claim, the
