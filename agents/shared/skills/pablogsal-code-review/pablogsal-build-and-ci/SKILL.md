@@ -170,9 +170,9 @@ The first blind run never questioned removed mechanisms; the real reviewer quest
 
 ## 9. Only Rewrite User-Facing Text If the Result Is Better (v2)
 
-Apply [general-writing](../../general-writing/SKILL.md) when drafting a replacement.
-Use its clarity checks to improve comprehension, not to create stylistic nits
-in text that is already clear.
+Draft any replacement text with [general-writing](../../general-writing/SKILL.md).
+Suggest a rewrite only where a reader would actually stumble over the
+original.
 
 A proposed replacement for a NEWS entry, README paragraph, docstring or reference sentence is itself reviewed as prose that ships:
 - It must **not introduce private module names** (`:mod:`!_internal``), API field names, platform-specific struct members or other implementation detail into user-facing text; name the module users import and the behaviour they observe.

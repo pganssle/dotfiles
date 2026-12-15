@@ -1,83 +1,109 @@
 ---
 name: general-writing
 description: >-
-  Write and revise clear, natural prose that an intended reader can understand
-  on the first pass. Use for explanations, summaries, correspondence, reports,
-  and documentation, and as the clarity baseline for other writing skills.
-  Preserve the requested voice, technical precision, and genre.
+  Write and revise prose that its intended reader can understand on the first
+  read. Use for explanations, summaries, correspondence, reports and
+  documentation, and as the clarity baseline for other writing skills, which
+  supply the voice and format.
 ---
 
 # General writing
 
 Write like an articulate person explaining something to a particular reader.
-Optimize for the reader's effort to understand the meaning, not minimum word
-count. A few extra words can save a reread.
+What matters is how much work the reader does to get the meaning, and a few
+extra words often save them a reread.
 
-Use this as a shared baseline. A specialized skill supplies the author's voice,
-language conventions, audience, and required format; explicit user choices take
-precedence. The grammatical examples below concern English. For other languages,
-apply the comprehension goals using that language's conventions.
+Other writing skills build on this one. They supply the author's voice, the
+audience and any required format, and whatever the user asks for overrides
+both. The grammar examples here are English; in another language, use that
+language's ways of doing the same things.
 
 ## Make the reasoning easy to follow
 
-- Infer the reader's knowledge and purpose from the task. Explain unfamiliar
-  concepts before relying on them; retain established technical terms when they
-  are the most precise and familiar wording for that reader.
-- Put the answer, action, or main claim early. Introduce the subject before
-  qualifying it. Usually connect familiar information to the next new idea.
-- State relationships that matter: cause, condition, contrast, sequence, and
-  consequence. Use words such as “because,” “if,” and “although” when they save
-  the reader from reconstructing the argument. Do not invent causality to make
-  two observations fit together.
-- Keep names stable. Repeat a noun when “it,” “this,” or a decorative synonym
-  would leave the referent unclear. Explain what “this” refers to when it could
-  mean several preceding claims.
-- Use connected paragraphs for developing an argument, lists for parallel items
-  or ordered steps, and headings when they help navigation. Putting each
-  sentence on its own line removes the connections between them.
+Start from who the reader is and what they need the text for. Explain a
+concept before you rely on it, and use the field's established term when the
+reader knows it, since it is usually the most precise word available.
 
-## Check for expensive compression
+Put the answer, the action or the main claim near the top. Within a sentence,
+name the subject before you qualify it, and lead from something the reader
+already has to the new idea.
 
-Treat each of these as a prompt to reread the sentence. Fix ambiguity or
-unnecessary effort, and leave an ordinary, readily understood expression alone.
+Say how ideas relate. “Because”, “if”, “although” and “so” tell the reader that
+one thing causes, limits or contradicts another, and without them the reader
+has to work out the argument alone. Use them for relationships that actually
+hold: two observations that happen to sit next to each other don't get a
+“because”.
 
-| Feature | Revision requirement |
-| --- | --- |
-| Rare word combinations | Prefer familiar phrasing over invented labels. Explain a necessary new term. |
-| Long syntactic dependencies | Keep subjects near their verbs and modifiers near what they modify. Move interrupting detail or make it a separate sentence. |
-| Object relative clauses | If “the report the analyst the team hired wrote” needs rereading, unpack who did what. Adding “that” can help, but cannot repair every nested clause. |
-| Omitted relative markers | Restore “that” or “which” when it helps the reader identify a clause boundary. Do not insert them mechanically into easy sentences. |
-| Stacked nouns | Expand ambiguous noun chains with prepositions or clauses that name the relationship. Hyphens join the words without saying how they relate. |
-| Nouns used as verbs | Replace unfamiliar conversions with an ordinary verb phrase. Familiar uses such as “email me” usually need no repair. |
-| Inanimate subjects with animate verbs | Replace strained personification with the actual event or mechanism. Ordinary uses such as “the server returned an error” are clear and stay as they are. |
+Keep names stable. When “it” or “this” could point to more than one thing,
+repeat the noun. A synonym swapped in for variety makes the reader wonder
+whether you now mean something different.
 
-Prefer clauses that finish one relationship before opening another. A long
-sentence can be easy to read when each new clause attaches to an established
-idea. Splitting it is useful only if the resulting sentences preserve those
-connections.
+Write an argument as connected paragraphs. Lists suit parallel items and
+ordered steps, and headings help a reader find their way around a long
+document. Breaking an argument into one sentence per line or per bullet throws
+away the connections between the sentences, and those connections are the
+argument.
 
-Use active voice when it makes agency clear. Use passive voice when the affected
-thing is the topic or the actor is unknown or irrelevant. Preserve who did what
-whenever that matters. Prefer a direct verb to a chain of abstract nouns, but
-keep useful names for concepts.
+## Untangle compressed sentences
 
-## Preserve meaning and a natural voice
+Some constructions make a reader stop and reparse. When you find one in a
+draft, reread it as a newcomer would, and rewrite it if you had to work to
+follow it. Any one of these is usually fine; a draft dense with them is hard
+going.
 
-Choose concrete, familiar language without flattening the subject. Give a small
-example when it resolves an abstraction more efficiently than another definition.
-Do not replace a precise term with an easier word that means something different.
+- **Invented labels.** A coined phrase like “the freshness boundary” means
+  something to you and nothing to the reader. Use ordinary words, or define
+  the term the first time if the text keeps needing it.
+- **Long gaps between related words.** In “The service, after checking the
+  credentials supplied by each client and consulting the access rules, accepts
+  the request”, the reader carries “the service” through a whole clause before
+  learning what it does. Write “The service checks the client's credentials and
+  the access rules before it accepts the request.”
+- **Nested relative clauses.** “The report the analyst the team hired wrote is
+  ready” stacks up three nouns before the first verb arrives. Unpack it: “The
+  team hired an analyst, and the analyst's report is ready.” A dropped “that”
+  causes a milder version of the same problem, and putting it back (“the fix
+  that the reviewer suggested”) shows the reader where the clause starts.
+- **Noun stacks.** “Customer account recovery failure notification settings”
+  leaves the reader to guess how each word relates to the next. “Settings for
+  notifying customers when account recovery fails” says it. Check which
+  reading was intended before you expand one.
+- **Nouns turned into verbs.** “Calendar the rollout review” reads better as
+  “schedule the rollout review”. Familiar ones like “email me” are ordinary
+  English already.
+- **Strained personification.** “This retry policy eats the latency budget”
+  makes the reader decode a metaphor; “this retry policy uses up most of the
+  time allowed for a response” says what happens. “The server returned an
+  error” is how everyone talks and needs nothing.
 
-Cut ceremonial openings, generic praise, and repeated conclusions that add no
-information. Let emphasis follow the actual stakes. Keep useful humor, idiom,
-rhythm, and contractions when the requested register permits them; do not force
-casualness or make every sentence the same length.
+A long sentence is easy to read when each clause hangs off something already
+established and finishes before the next one opens. When a sentence doesn't
+work that way, split it, and keep the “because” or “so” that joined the
+halves.
 
-When revising existing text, preserve the qualifications, uncertainty, negation,
-scope, and exceptions it already has. Adding new ones is a separate decision,
-covered in the next section. Distinguish
-observations from explanations and recommendations. A smoother sentence is not
-an improvement if it changes “may” to “will,” hides the responsible actor, or
-turns correlation into causation. Do not add invented experience to sound human.
+Use the active voice when the actor matters to the point. The passive is
+right when the thing acted on is the topic, or when nobody knows or cares who
+acted. A plain verb usually beats a chain of abstract nouns (“we decided”
+over “a decision was reached”), but a concept the text keeps returning to
+deserves its name.
+
+## Keep the meaning and a natural voice
+
+Use concrete, familiar words, and give a short example when it explains an
+abstraction faster than another definition would. An easier word is only
+better if it means the same thing.
+
+Cut ceremonial openings, generic praise and conclusions that repeat the body.
+Match emphasis to the stakes. Humor, idiom, contractions and sentences of
+different lengths are part of how people write, so keep them wherever the
+register allows.
+
+When revising someone else's text, keep what it said: its qualifications,
+negations, scope and exceptions, and the line between what was observed, what
+explains it and what is recommended. “May” stays “may”, correlation stays
+correlation, and the person who did something stays in the sentence. Whether
+to add qualifications is a separate decision, covered in the next section.
+Never invent experiences to make the text sound human.
 
 ## Commit to the claim
 
@@ -225,18 +251,18 @@ the level the reader is working at.
 
 ## Final revision
 
-Read as someone who does not already know the intended meaning. At each point,
-can that reader tell what is being discussed, who does what, and how the next
-claim follows? Repair the spots that require backtracking, then remove repetition
-that contributes neither meaning nor orientation. Check the revision against
-the original facts and requested voice.
+Reread the draft as someone who doesn't already know what you meant. At each
+sentence, can they tell what is under discussion, who is doing what, and how
+it follows from the last claim? Fix every place that sends them back to
+reread, then cut repetition that neither adds meaning nor helps them keep
+their place. Last, check the revision against the original's facts and the
+voice you were asked for.
 
-Do not optimize a readability score, impose a universal sentence-length limit,
-or ban whole grammatical categories. The goal is comprehension, not passing as
-human to a detector. Do not add a visible checklist to the user's requested
-output unless they asked for an explanation of the edits.
+Judge the result by whether the reader understands it. Readability scores,
+sentence-length limits and AI detectors are easy to satisfy with text nobody
+can follow. Keep these checks to yourself: the user gets the revised text,
+with an explanation of the edits only if they asked for one.
 
-For the research basis, caveats, and worked examples, consult
-[references/evidence.md](references/evidence.md) when extending these rules,
-evaluating a disputed edit, or explaining their rationale. Ordinary drafting
-does not require loading the evidence file.
+[references/evidence.md](references/evidence.md) has the research behind
+these rules and more worked examples. Read it when you're changing the rules,
+settling a disputed edit or explaining why a rule exists.

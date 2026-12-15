@@ -61,9 +61,9 @@ Review build configurations, CI/CD pipelines, supply-chain security, Copybara ru
 
 ## 4. Documentation, Visualization Accessibility & Precision
 
-When drafting or revising prose, apply
-[general-writing](../../general-writing/SKILL.md) for clarity. Preserve technical
-meaning and the project's documentation conventions.
+For prose, also follow [general-writing](../../general-writing/SKILL.md).
+The project's terminology and documentation conventions take precedence over
+it.
 
 - Require inline comments explaining *why* for `# type: ignore` / mypy workarounds (with issue link), private stdlib imports (`# pylint: disable=protected-access`), custom file-reading wrappers (`with open(path)`), or subtle header directives.
 - Check docstrings and embedded SQL/prompt templates for **placeholder table/variable name consistency** (`MyInputTable` vs `input_table`), exact semantics (`"maximum number of responses"` vs `"number of responses"`), and docstring-to-implementation consistency (e.g., `jobs <= 0` auto-detection).

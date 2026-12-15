@@ -12,8 +12,8 @@ description: >
 
 # Structuring a bug report the way Paul does
 
-Apply [general-writing](../general-writing/SKILL.md) for clarity while preserving
-the exact reproducer, technical details, and report structure required here.
+Follow [general-writing](../general-writing/SKILL.md) for the prose. The
+reproducer, technical details and report structure below take precedence.
 
 A good report lets the maintainer reproduce the problem from a single paste
 and understand it without asking follow-ups. Lead with the concrete; explain

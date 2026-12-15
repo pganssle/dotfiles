@@ -5,9 +5,9 @@ description: Generate example sentences for a vocabulary word list, tuned for a 
 
 # Vocabulary Example Sentences
 
-Apply [general-writing](../general-writing/SKILL.md) for clarity at the reader's
-level. Preserve the target vocabulary even when it is deliberately unfamiliar;
-use the surrounding sentence to make its meaning understandable.
+Follow [general-writing](../general-writing/SKILL.md) for clarity at the
+reader's level. The vocabulary word is meant to be unfamiliar, so keep it and
+let the rest of the sentence make its meaning clear.
 
 Generate short, engaging example sentences for a list of vocabulary words, tuned to a specific reader and often bound for flashcards (e.g., an Anki deck).
 
