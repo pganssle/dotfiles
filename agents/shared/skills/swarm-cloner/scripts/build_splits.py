@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Builds, normalizes, validates, and stratifies a code review corpus.
+"""Builds, normalizes, validates, and stratifies a code and/or document review corpus.
 
 Reads raw reviews mined from code review platforms (GitHub, GitLab, Gerrit, or
-internal review tools), normalizes their schemas, strips post-review fixup
-commits and author resolution replies, enriches era context, deduplicates
-records, and stratifies them into:
+internal review tools) and/or document review platforms (Google Docs, repo-hosted
+RFCs/PEPs/Markdown docs, Discourse/mailing lists), normalizes their schemas,
+strips post-review fixup commits and author resolution replies, enriches era
+context, deduplicates records, and stratifies them into:
   - train_reference.jsonl (~50%)
   - dev_eval.jsonl (~25%)
   - blind_test_eval.jsonl (~25%)
+
+Supports three operating modes via `--mode`:
+  - `code`: Code review records only (`review_type == "code"`)
+  - `doc`: Document review records only (`review_type == "doc"`)
+  - `both`: Combined code + document corpus, stratified across
+    `(review_type, source, recency_era)`
 
 Features Split ID Lock:
 When rebuilding splits, preserves the exact ID partition assignments already
@@ -19,48 +26,139 @@ from __future__ import annotations
 
 import argparse
 import collections
+from collections.abc import Mapping, Sequence
+import enum
 import json
 import logging
 from pathlib import Path
 import random
 import re
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
 logger = logging.getLogger("build_splits")
 
-AUTHOR_REPLY_PATTERNS: Sequence[re.Pattern[str]] = (
-    re.compile(r"^(?:Done|Fixed|Moved to|Switched to|Updated|Changed to|Resolved|Removed|Added|Addressing|Rebased)\b", re.I),
+
+class ReviewMode(enum.StrEnum):
+    CODE = "code"
+    DOC = "doc"
+    BOTH = "both"
+
+
+class ReviewType(enum.StrEnum):
+    CODE = "code"
+    DOC = "doc"
+
+
+class ArtifactFormat(enum.StrEnum):
+    DIFF = "diff"
+    DOCUMENT = "document"
+    DIFF_WITH_DOCUMENT = "diff_with_document"
+
+
+DOC_SOURCES: frozenset[str] = frozenset({
+    "doc",
+    "docs",
+    "gdocs",
+    "google_docs",
+    "google-docs",
+    "confluence",
+    "notion",
+    "quip",
+    "rfc",
+    "pep",
+    "discourse",
+    "mailing_list",
+    "mailing-list",
+})
+
+AUTHOR_REPLY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"^(?:Done|Fixed|Moved to|Switched to|Updated|Changed to|Resolved|Removed|Added|Addressing|Rebased|Marked as resolved)\b",
+        re.I,
+    ),
     re.compile(r"^(?:The .* has been (?:exempted|updated|fixed|removed|changed))\b", re.I),
 )
 
-ADMIN_COMMENT_PATTERNS: Sequence[re.Pattern[str]] = (
-    re.compile(r"^(?:Replaced by #|I believe this is a duplicate of #|duplicate of #|I think we already did that|Closing in favor of|Superceded by|This is not going to be relevant after)", re.I),
+ADMIN_COMMENT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"^(?:Replaced by #|I believe this is a duplicate of #|duplicate of #|I think we already did that|Closing in favor of|Superceded by|Superseded by|This is not going to be relevant after)",
+        re.I,
+    ),
     re.compile(r"^(?:Thanks for this .* looks great to me)", re.I),
     re.compile(r"^(?:Closing this|LGTM\b|Looks good to me\b)", re.I),
+    re.compile(r"^(?:SGTM|\+1|Great doc|Looks great|Nice work|Approved|Thanks)[!.\s]*$", re.I),
+    re.compile(r"^(?:Let's|Let us)\s+(?:discuss|chat|sync)\s+(?:offline|in\s+.*(?:sync|meeting))\b.*$", re.I),
+)
+
+DOC_HEADER_REVIEWER_LINE_RE = re.compile(
+    r"^\s*(?:\|\s*)?(?:[*_]{0,2})(?:Reviewers?|Approvers?|LGTM|Reviewed\s+by|Sign-?off)(?:[*_]{0,2})\s*(?::|\|)",
+    re.I,
 )
 
 
-def build_post_review_commit_patterns(reviewer_handle: str) -> List[re.Pattern[str]]:
+def build_post_review_commit_patterns(
+    reviewer_handle: str,
+    reviewer_aliases: Sequence[str] = (),
+) -> tuple[re.Pattern[str], ...]:
     """Builds regex patterns matching post-review fixup commits that leak feedback."""
-    escaped = re.escape(reviewer_handle)
-    return [
-        re.compile(r"\b(?:address|addressing|fix|fixes|fixed|incorporat\w*|apply|applied)\s+(?:(?:pr|all|the|some|further|code)\s+)*(?:review|comments?|feedback)\b", re.I),
-        re.compile(rf"\b(?:fix|fixed|fixes|per|addressed)\s+per\s+(?:{escaped}|reviewer)\b", re.I),
+    identifiers = [ident.strip() for ident in (reviewer_handle, *reviewer_aliases) if ident and ident.strip()]
+    patterns: list[re.Pattern[str]] = [
+        re.compile(
+            r"\b(?:address|addressing|fix|fixes|fixed|incorporat\w*|apply|applied)\s+(?:(?:pr|doc|all|the|some|further|code)\s+)*(?:review|comments?|feedback)\b",
+            re.I,
+        ),
         re.compile(r"\b(?:per|after)\s+(?:review|feedback|comments?)\b", re.I),
-        re.compile(rf"\b{escaped}\b", re.I),
         re.compile(r"\b(?:review\s+feedback|review\s+comments?)\b", re.I),
         re.compile(r"\baddressed\s+comments\b", re.I),
         re.compile(r"\bchanges\s+from\s+review\b", re.I),
         re.compile(r"\brespond(?:ed)?\s+to\s+review\b", re.I),
     ]
+    for ident in identifiers:
+        escaped = re.escape(ident)
+        patterns.append(re.compile(rf"\b(?:fix|fixed|fixes|per|addressed|updated)\s+per\s+(?:{escaped}|reviewer)\b", re.I))
+        patterns.append(re.compile(rf"\b{escaped}\b", re.I))
+    return tuple(patterns)
 
 
 def is_post_review_commit(msg: str, patterns: Sequence[re.Pattern[str]]) -> bool:
     """Returns True if commit message appears to be a post-review fixup."""
     msg_str = str(msg).strip()
     return any(p.search(msg_str) for p in patterns)
+
+
+def sanitize_document_text(
+    text: str,
+    reviewer_identifiers: Sequence[str],
+    commit_patterns: Sequence[re.Pattern[str]],
+) -> str:
+    """Strips reviewer-identifying metadata headers and post-review changelog entries from a document."""
+    if not text:
+        return ""
+    cleaned_lines: list[str] = []
+    in_changelog_section = False
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        if re.match(r"^#{1,6}\s+", stripped):
+            in_changelog_section = bool(
+                re.search(r"\b(?:revision\s+history|changelog|change\s+log|document\s+history)\b", stripped, re.I)
+            )
+        if DOC_HEADER_REVIEWER_LINE_RE.match(line) and any(
+            re.search(rf"\b{re.escape(ident)}\b", line, flags=re.IGNORECASE) for ident in reviewer_identifiers
+        ):
+            continue
+        if in_changelog_section and any(p.search(stripped) for p in commit_patterns):
+            continue
+        if any(
+            re.search(rf"\b(?:per|from|after)\s+{re.escape(ident)}(?:'s)?\s+(?:review|feedback|comments?)\b", line, re.I)
+            for ident in reviewer_identifiers
+        ):
+            continue
+        cleaned_lines.append(line)
+
+    return "\n".join(cleaned_lines)
 
 
 def is_author_resolution_reply(comment_text: str) -> bool:
@@ -70,20 +168,20 @@ def is_author_resolution_reply(comment_text: str) -> bool:
 
 
 def is_administrative_comment(comment_text: str) -> bool:
-    """Returns True if comment is purely administrative/social with no substantive code review content."""
+    """Returns True if comment is purely administrative/social with no substantive review content."""
     cmt_str = str(comment_text).strip()
     return any(p.search(cmt_str) for p in ADMIN_COMMENT_PATTERNS)
 
 
-def has_substantive_comments(record: Dict[str, Any]) -> bool:
-    """Checks if record contains at least one substantive code/design review comment."""
+def has_substantive_comments(record: Mapping[str, Any]) -> bool:
+    """Checks if record contains at least one substantive code/design/doc review comment."""
     cmts = record.get("ground_truth_comments", [])
     if not cmts:
         return False
     return any(not is_administrative_comment(c.get("comment", "")) for c in cmts)
 
 
-def infer_era_context(review_date: str, project: str) -> str:
+def infer_era_context(review_date: str, project: str, review_type: ReviewType) -> str:
     """Infers era and technical context if missing in raw data."""
     year = 2026
     m = re.match(r"^(\d{4})", review_date)
@@ -100,21 +198,64 @@ def infer_era_context(review_date: str, project: str) -> str:
             "Dual Python 2.7 and Python 3.x compatibility required. "
             "Strict backwards compatibility."
         )
-    if any(p in proj_lower for p in ["zoneinfo", "cpython"]):
+    if any(p in proj_lower for p in ("zoneinfo", "cpython")):
         return (
             f"{year} CPython standard library / PEP 615 zoneinfo. "
             "Python 3.9+ standard library and C-API conventions."
         )
-    if any(p in proj_lower for p in ["setuptools", "build", "wheel", "packaging"]):
+    if any(p in proj_lower for p in ("setuptools", "build", "wheel", "packaging")):
         return (
             f"{year} Python packaging ecosystem ({project}). "
             "Standards compliance (PEP 517/518/621), build backends, cross-platform support."
         )
+    if review_type == ReviewType.DOC:
+        return f"{year} {project} technical document review context."
     return f"{year} {project} development environment."
 
 
-def normalize_comment(raw_cmt: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalizes an individual comment object."""
+def infer_review_type(
+    raw: Mapping[str, Any],
+    source: str,
+    diff: str,
+    document: str,
+    default_review_type: ReviewType | None,
+) -> ReviewType | None:
+    """Determines whether a raw record is a code review or document review."""
+    explicit = raw.get("review_type")
+    if explicit is not None and str(explicit).strip():
+        normalized = str(explicit).strip().lower()
+        if normalized == ReviewType.CODE:
+            return ReviewType.CODE
+        if normalized == ReviewType.DOC:
+            return ReviewType.DOC
+        logger.warning("Skipping record with unknown review_type '%s'", explicit)
+        return None
+
+    if default_review_type is not None:
+        if default_review_type == ReviewType.CODE and document.strip() and not diff.strip():
+            return ReviewType.DOC
+        return default_review_type
+
+    if document.strip() and not diff.strip():
+        return ReviewType.DOC
+    if source in DOC_SOURCES or raw.get("doc_type") or raw.get("doc_stage"):
+        return ReviewType.DOC
+    return ReviewType.CODE
+
+
+def determine_artifact_format(diff: str, document: str) -> ArtifactFormat:
+    """Determines artifact format from presence of diff and/or document body."""
+    has_diff = bool(diff.strip())
+    has_document = bool(document.strip())
+    if has_diff and has_document:
+        return ArtifactFormat.DIFF_WITH_DOCUMENT
+    if has_document:
+        return ArtifactFormat.DOCUMENT
+    return ArtifactFormat.DIFF
+
+
+def normalize_comment(raw_cmt: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalizes an individual code or document review comment object."""
     comment_text = raw_cmt.get("comment", "") or raw_cmt.get("body", "") or raw_cmt.get("text", "")
     file_path = raw_cmt.get("file", "") or raw_cmt.get("path", "") or raw_cmt.get("filename", "")
     line_num = raw_cmt.get("line") or raw_cmt.get("original_line") or raw_cmt.get("line_number")
@@ -126,6 +267,13 @@ def normalize_comment(raw_cmt: Dict[str, Any]) -> Dict[str, Any]:
             line_num = None
 
     code_context = raw_cmt.get("code_context", "") or raw_cmt.get("diff_hunk", "") or raw_cmt.get("context", "")
+    section = raw_cmt.get("section", "") or raw_cmt.get("heading", "")
+    quoted_text = (
+        raw_cmt.get("quoted_text", "")
+        or raw_cmt.get("quoted_file_content", "")
+        or raw_cmt.get("quotedFileContent", "")
+        or raw_cmt.get("anchor_text", "")
+    )
     thread_context = raw_cmt.get("thread_context", "") or raw_cmt.get("replies", "")
     category = raw_cmt.get("category", "")
     severity = raw_cmt.get("severity", "")
@@ -134,6 +282,8 @@ def normalize_comment(raw_cmt: Dict[str, Any]) -> Dict[str, Any]:
         "file": str(file_path).strip() if file_path else "",
         "line": line_num,
         "code_context": str(code_context).strip() if code_context else "",
+        "section": str(section).strip() if section else "",
+        "quoted_text": str(quoted_text).strip() if quoted_text else "",
         "comment": str(comment_text).strip(),
         "thread_context": str(thread_context).strip() if thread_context else "",
         "category": str(category).strip() if category else None,
@@ -142,19 +292,43 @@ def normalize_comment(raw_cmt: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def normalize_record(
-    raw: Dict[str, Any],
+    raw: Mapping[str, Any],
     default_source: str,
     commit_patterns: Sequence[re.Pattern[str]],
-) -> Optional[Dict[str, Any]]:
-    """Normalizes and validates a single review record."""
-    source = raw.get("source", default_source).lower()
+    default_review_type: ReviewType | None = None,
+    reviewer_identifiers: Sequence[str] = (),
+) -> dict[str, Any] | None:
+    """Normalizes and validates a single code or document review record."""
+    source = str(raw.get("source", default_source)).strip().lower() or default_source
 
-    raw_id = raw.get("id") or raw.get("pr_number") or raw.get("number")
+    raw_id = raw.get("id") or raw.get("pr_number") or raw.get("number") or raw.get("doc_id")
     if not raw_id:
         return None
     record_id = str(raw_id).strip()
     if source == "github" and not record_id.startswith("gh-"):
         record_id = f"gh-{record_id}"
+
+    diff = str(raw.get("diff", "") or raw.get("patch", "") or "")
+    document = str(
+        raw.get("document", "")
+        or raw.get("doc_content", "")
+        or raw.get("document_text", "")
+        or raw.get("content", "")
+        or ""
+    )
+    if document.strip() and reviewer_identifiers:
+        document = sanitize_document_text(document, reviewer_identifiers, commit_patterns)
+
+    review_type = infer_review_type(raw, source, diff, document, default_review_type)
+    if review_type is None:
+        return None
+
+    if review_type == ReviewType.CODE and not diff.strip():
+        return None
+    if review_type == ReviewType.DOC and not (diff.strip() or document.strip()):
+        return None
+
+    artifact_format = determine_artifact_format(diff, document)
 
     review_date = raw.get("review_date", "") or raw.get("date", "") or raw.get("created_at", "")
     if review_date:
@@ -163,21 +337,25 @@ def normalize_record(
     else:
         review_date = "2025-01-01"
 
-    project = raw.get("project", "") or raw.get("repo", "") or raw.get("repository", "") or "unknown/project"
-    era_context = raw.get("era_context", "").strip() or infer_era_context(review_date, project)
-    title = raw.get("title", "") or raw.get("subject", "") or "Untitled change"
-    description = raw.get("description", "") or raw.get("body", "") or ""
-    diff = raw.get("diff", "") or raw.get("patch", "") or ""
-    if not diff.strip():
-        return None
+    project = (
+        raw.get("project", "")
+        or raw.get("repo", "")
+        or raw.get("repository", "")
+        or raw.get("area", "")
+        or "unknown/project"
+    )
+    era_context = str(raw.get("era_context", "")).strip() or infer_era_context(review_date, str(project), review_type)
+    default_title = "Untitled document" if review_type == ReviewType.DOC else "Untitled change"
+    title = raw.get("title", "") or raw.get("subject", "") or default_title
+    description = raw.get("description", "") or raw.get("summary", "") or raw.get("body", "") or ""
 
     raw_comments = raw.get("ground_truth_comments") or raw.get("comments") or []
     if not isinstance(raw_comments, list):
         raw_comments = []
 
-    normalized_comments = []
+    normalized_comments: list[dict[str, Any]] = []
     for cmt in raw_comments:
-        if isinstance(cmt, dict):
+        if isinstance(cmt, Mapping):
             nc = normalize_comment(cmt)
             if nc["comment"] and not is_author_resolution_reply(nc["comment"]):
                 normalized_comments.append(nc)
@@ -188,6 +366,8 @@ def normalize_record(
                     "file": "",
                     "line": None,
                     "code_context": "",
+                    "section": "",
+                    "quoted_text": "",
                     "comment": c_text,
                     "thread_context": "",
                     "category": None,
@@ -213,43 +393,59 @@ def normalize_record(
     linked_bug_context = raw.get("linked_bug_context") or raw.get("bug_context") or raw.get("issue_context") or ""
     url = raw.get("url") or raw.get("html_url") or ""
     pr_number = raw.get("pr_number") or raw.get("number")
+    revision_id = raw.get("revision_id") or raw.get("snapshot_id") or raw.get("commit_id") or ""
     author = raw.get("author") or raw.get("owner") or ""
+    doc_type = raw.get("doc_type") or ""
+    doc_stage = raw.get("doc_stage") or ""
 
-    return {
+    record: dict[str, Any] = {
         "id": record_id,
+        "review_type": str(review_type),
+        "artifact_format": str(artifact_format),
         "source": source,
         "review_date": review_date,
         "era_context": era_context,
-        "project": project,
+        "project": str(project).strip(),
         "url": str(url) if url else None,
         "pr_number": pr_number,
+        "revision_id": str(revision_id).strip() if revision_id else None,
         "author": str(author) if author else None,
         "title": str(title).strip(),
         "description": str(description).strip(),
         "commit_messages": cleaned_commit_messages,
         "linked_bug_id": str(linked_bug_id).strip() if linked_bug_id else None,
         "linked_bug_context": str(linked_bug_context).strip() if linked_bug_context else "",
-        "diff": str(diff),
+        "diff": diff,
+        "document": document,
         "ground_truth_comments": normalized_comments,
         "metadata": {
             "comment_count": len(normalized_comments),
-            "diff_lines": len(diff.splitlines()),
+            "diff_lines": len(diff.splitlines()) if diff.strip() else 0,
+            "document_lines": len(document.splitlines()) if document.strip() else 0,
+            "document_words": len(document.split()) if document.strip() else 0,
         },
     }
+    if review_type == ReviewType.DOC or doc_type or doc_stage:
+        record["doc_type"] = str(doc_type).strip() if doc_type else None
+        record["doc_stage"] = str(doc_stage).strip() if doc_stage else None
+
+    return record
 
 
 def load_and_normalize_file(
     filepath: Path,
     default_source: str,
     commit_patterns: Sequence[re.Pattern[str]],
-) -> List[Dict[str, Any]]:
+    default_review_type: ReviewType | None = None,
+    reviewer_identifiers: Sequence[str] = (),
+) -> list[dict[str, Any]]:
     """Loads a JSONL file and normalizes all valid records."""
     if not filepath.exists():
         logger.warning("File does not exist: %s", filepath)
         return []
 
-    records = []
-    with open(filepath, "r", encoding="utf-8") as f:
+    records: list[dict[str, Any]] = []
+    with filepath.open("r", encoding="utf-8") as f:
         for line_no, line in enumerate(f, start=1):
             line = line.strip()
             if not line:
@@ -260,18 +456,29 @@ def load_and_normalize_file(
                 logger.error("JSON decode error in %s:%d: %s", filepath, line_no, e)
                 continue
 
-            rec = normalize_record(data, default_source=default_source, commit_patterns=commit_patterns)
+            if not isinstance(data, Mapping):
+                logger.error("Non-object JSON record in %s:%d", filepath, line_no)
+                continue
+
+            rec = normalize_record(
+                data,
+                default_source=default_source,
+                commit_patterns=commit_patterns,
+                default_review_type=default_review_type,
+                reviewer_identifiers=reviewer_identifiers,
+            )
             if rec:
                 records.append(rec)
     logger.info("Loaded %d valid records from %s", len(records), filepath)
     return records
 
 
-def get_stratum_key(rec: Dict[str, Any]) -> Tuple[str, str]:
-    """Computes stratification key (source, recency_era)."""
-    source = rec["source"]
+def get_stratum_key(rec: Mapping[str, Any]) -> tuple[str, str, str]:
+    """Computes stratification key (review_type, source, recency_era)."""
+    review_type = str(rec.get("review_type", ReviewType.CODE))
+    source = str(rec["source"])
     year = 2026
-    m = re.match(r"^(\d{4})", rec["review_date"])
+    m = re.match(r"^(\d{4})", str(rec["review_date"]))
     if m:
         try:
             year = int(m.group(1))
@@ -284,26 +491,26 @@ def get_stratum_key(rec: Dict[str, Any]) -> Tuple[str, str]:
         recency = "mid (2020-2023)"
     else:
         recency = "historical (<2020)"
-    return (source, recency)
+    return (review_type, source, recency)
 
 
 def stratify_dataset(
-    records: List[Dict[str, Any]],
+    records: Sequence[dict[str, Any]],
     train_ratio: float = 0.50,
     dev_ratio: float = 0.25,
     test_ratio: float = 0.25,
     seed: int = 42,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Stratifies records across source and recency with deterministic RNG."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Stratifies records across review_type, source, and recency with deterministic RNG."""
     del test_ratio  # Derived as remainder (1 - train_ratio - dev_ratio)
     rng = random.Random(seed)
-    strata: Dict[Tuple[str, str], List[Dict[str, Any]]] = collections.defaultdict(list)
+    strata: dict[tuple[str, str, str], list[dict[str, Any]]] = collections.defaultdict(list)
     for r in records:
         strata[get_stratum_key(r)].append(r)
 
-    train_split: List[Dict[str, Any]] = []
-    dev_split: List[Dict[str, Any]] = []
-    test_split: List[Dict[str, Any]] = []
+    train_split: list[dict[str, Any]] = []
+    dev_split: list[dict[str, Any]] = []
+    test_split: list[dict[str, Any]] = []
 
     for key in sorted(strata.keys()):
         items = list(strata[key])
@@ -344,7 +551,7 @@ def stratify_dataset(
     return train_split, dev_split, test_split
 
 
-def load_locked_splits(lock_dir: Path) -> Optional[Dict[str, List[str]]]:
+def load_locked_splits(lock_dir: Path) -> dict[str, list[str]] | None:
     """Loads existing split ID assignments if present to lock partitions."""
     train_file = lock_dir / "train_reference.jsonl"
     dev_file = lock_dir / "dev_eval.jsonl"
@@ -353,9 +560,9 @@ def load_locked_splits(lock_dir: Path) -> Optional[Dict[str, List[str]]]:
     if not (train_file.exists() and dev_file.exists() and test_file.exists()):
         return None
 
-    def read_ids(filepath: Path) -> List[str]:
-        ids = []
-        with open(filepath, "r", encoding="utf-8") as f:
+    def read_ids(filepath: Path) -> list[str]:
+        ids: list[str] = []
+        with filepath.open("r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -375,21 +582,61 @@ def load_locked_splits(lock_dir: Path) -> Optional[Dict[str, List[str]]]:
     }
 
 
-def write_jsonl(records: Sequence[Dict[str, Any]], filepath: Path) -> None:
+def write_jsonl(records: Sequence[Mapping[str, Any]], filepath: Path) -> None:
     filepath.parent.mkdir(parents=True, exist_ok=True)
-    with open(filepath, "w", encoding="utf-8") as f:
+    with filepath.open("w", encoding="utf-8") as f:
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     logger.info("Saved %d records to %s", len(records), filepath)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Build and stratify review corpus with split lock")
-    parser.add_argument("--github", type=Path, default=Path("raw/github_reviews.jsonl"))
-    parser.add_argument("--extra-raw", nargs="*", type=Path, default=[])
+def filter_records_by_mode(records: Sequence[dict[str, Any]], mode: ReviewMode) -> list[dict[str, Any]]:
+    """Filters normalized records according to the selected operating mode."""
+    if mode == ReviewMode.BOTH:
+        return list(records)
+    return [r for r in records if r.get("review_type") == mode]
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Build and stratify code/doc review corpus with split lock")
+    parser.add_argument(
+        "--mode",
+        type=ReviewMode,
+        choices=tuple(ReviewMode),
+        default=ReviewMode.BOTH,
+        help="Operating mode: 'code', 'doc', or 'both' (default: both)",
+    )
+    parser.add_argument("--github", type=Path, default=None, help="Raw GitHub code review JSONL path")
+    parser.add_argument(
+        "--code-raw",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="Additional raw code review JSONL path(s) (e.g., Gerrit, GitLab, snapshot-based review tools)",
+    )
+    parser.add_argument(
+        "--doc-raw",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="Raw document review JSONL path(s) (e.g., Google Docs, RFCs, PEPs, Markdown docs)",
+    )
+    parser.add_argument(
+        "--extra-raw",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="Additional raw review JSONL path(s) whose review_type is inferred per record",
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("splits"))
     parser.add_argument("--curated-output", type=Path, default=Path("curated/all_reviews_curated.jsonl"))
     parser.add_argument("--reviewer-handle", type=str, default="pganssle")
+    parser.add_argument(
+        "--reviewer-alias",
+        action="append",
+        default=[],
+        help="Additional reviewer display name or alias to scrub from fixup commits (repeatable)",
+    )
     parser.add_argument("--lock-splits", action="store_true", default=True)
     parser.add_argument("--no-lock-splits", action="store_false", dest="lock_splits")
     parser.add_argument("--lock-splits-dir", type=Path, default=None)
@@ -397,20 +644,97 @@ def main() -> None:
     parser.add_argument("--dev-ratio", type=float, default=0.25)
     parser.add_argument("--test-ratio", type=float, default=0.25)
     parser.add_argument("--seed", type=int, default=42)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    commit_patterns = build_post_review_commit_patterns(args.reviewer_handle)
-    all_raw_records: List[Dict[str, Any]] = []
-    all_raw_records.extend(load_and_normalize_file(args.github, "github", commit_patterns))
+    reviewer_identifiers = tuple(
+        ident.strip() for ident in (args.reviewer_handle, *args.reviewer_alias) if ident and ident.strip()
+    )
+    commit_patterns = build_post_review_commit_patterns(args.reviewer_handle, args.reviewer_alias)
+    all_raw_records: list[dict[str, Any]] = []
+
+    no_explicit_inputs = not (args.github or args.code_raw or args.doc_raw or args.extra_raw)
+    if args.github is not None:
+        all_raw_records.extend(
+            load_and_normalize_file(
+                args.github,
+                "github",
+                commit_patterns,
+                default_review_type=ReviewType.CODE,
+                reviewer_identifiers=reviewer_identifiers,
+            )
+        )
+    elif no_explicit_inputs and args.mode in (ReviewMode.CODE, ReviewMode.BOTH):
+        all_raw_records.extend(
+            load_and_normalize_file(
+                Path("raw/github_reviews.jsonl"),
+                "github",
+                commit_patterns,
+                default_review_type=ReviewType.CODE,
+                reviewer_identifiers=reviewer_identifiers,
+            )
+        )
+
+    for code_file in args.code_raw:
+        all_raw_records.extend(
+            load_and_normalize_file(
+                code_file,
+                "code_review",
+                commit_patterns,
+                default_review_type=ReviewType.CODE,
+                reviewer_identifiers=reviewer_identifiers,
+            )
+        )
+
+    if args.doc_raw:
+        for doc_file in args.doc_raw:
+            all_raw_records.extend(
+                load_and_normalize_file(
+                    doc_file,
+                    "doc",
+                    commit_patterns,
+                    default_review_type=ReviewType.DOC,
+                    reviewer_identifiers=reviewer_identifiers,
+                )
+            )
+    elif no_explicit_inputs and args.mode in (ReviewMode.DOC, ReviewMode.BOTH):
+        default_doc_path = Path("raw/doc_reviews.jsonl")
+        if args.mode == ReviewMode.DOC or default_doc_path.exists():
+            all_raw_records.extend(
+                load_and_normalize_file(
+                    default_doc_path,
+                    "doc",
+                    commit_patterns,
+                    default_review_type=ReviewType.DOC,
+                    reviewer_identifiers=reviewer_identifiers,
+                )
+            )
+
     for extra_file in args.extra_raw:
-        all_raw_records.extend(load_and_normalize_file(extra_file, "other", commit_patterns))
+        all_raw_records.extend(
+            load_and_normalize_file(
+                extra_file,
+                "other",
+                commit_patterns,
+                default_review_type=None,
+                reviewer_identifiers=reviewer_identifiers,
+            )
+        )
 
-    if not all_raw_records:
-        logger.warning("No records loaded from raw files. Exiting.")
+    filtered_records = filter_records_by_mode(all_raw_records, args.mode)
+    if len(filtered_records) != len(all_raw_records):
+        logger.info(
+            "Mode '%s' filtered records from %d to %d",
+            args.mode,
+            len(all_raw_records),
+            len(filtered_records),
+        )
+
+    if not filtered_records:
+        logger.warning("No records loaded matching mode '%s'. Exiting.", args.mode)
         sys.exit(0)
 
-    deduped: Dict[str, Dict[str, Any]] = {}
-    for r in all_raw_records:
+    deduped: dict[str, dict[str, Any]] = {}
+    for r in filtered_records:
         rid = r["id"]
         if rid not in deduped or len(r["ground_truth_comments"]) > len(deduped[rid]["ground_truth_comments"]):
             deduped[rid] = r
