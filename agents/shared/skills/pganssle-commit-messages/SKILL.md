@@ -168,8 +168,6 @@ string rather than a list, which is supported by the `setup.py` interface.
 
 ## Avoid
 
-- Do not write marketing copy: no "seamless", "robust", "comprehensive", or
-  generic value claims unless the diff specifically justifies them.
 - Do not over-structure with headings like "Problem" and "Solution" unless the
   local repo already does that.
 - Do not summarize every file touched.

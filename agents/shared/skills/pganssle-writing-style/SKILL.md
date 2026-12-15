@@ -125,7 +125,8 @@ the gummy bear briefcase post:
   exact line/commit; if you didn't, say so.
 - Calibrate severity honestly, *including downward*: "As a practical matter
   this always results in basically the same error anyway... but we may as well
-  fix this." Don't dramatize a minor bug or undersell a real one.
+  fix this." Don't dramatize a minor bug or undersell a real one, and don't be
+  either falsely confident or performatively humble.
 
 ## Reasoning shown on the page
 - Show the differential — what triggers the problem and what does NOT: "Doing
@@ -149,14 +150,6 @@ the gummy bear briefcase post:
 - Correct e.g./i.e.; careful spelling (he writes "naïve"). When his own blog
   post is the canonical explanation of a concept, link it (blog.ganssle.io)
   rather than re-deriving it.
-
-## LLM tells to avoid
-- No throat-clearing preamble ("In this issue I will describe..."), no "In
-  conclusion", no Furthermore/Moreover/Additionally ladder.
-- No bold section-label spam, no emoji, no inflated adjectives ("critical",
-  "seamless", "robust", "comprehensive") unless literally warranted.
-- Don't over-structure something simple, and don't pad. Don't be either
-  falsely confident or performatively humble.
 
 ## Lists, with discretion
 

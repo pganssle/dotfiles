@@ -264,18 +264,19 @@ drafting and revising:
 - **Copula avoidance.** “Serves as”, “stands as”, “acts as”, “boasts” and
   “features” dress up simple statements. Prefer “is”, “are” or “has”.
 - **Significance inflation and puffery.** Cut generic praise and press-release
-  words like “pivotal”, “transformative”, “seamless”, “robust”,
-  “comprehensive”, “a testament to” and “a cornerstone of”. Match emphasis to
-  the stakes.
+  words like “critical”, “pivotal”, “transformative”, “seamless”, “robust”,
+  “comprehensive”, “a testament to” and “a cornerstone of” unless literally
+  warranted. Match emphasis to the stakes.
 - **Ceremonial framing, ladder transitions and hollow closers.** Cut
-  ceremonial openings (“Here's the thing:”, “It's worth noting that”, “Let's
-  dive in”), stacked transitions (“Furthermore”, “Moreover”, “Additionally”),
-  conclusions that repeat the body, and dramatic one-line sign-offs (“And that
-  changes everything.”).
+  throat-clearing preambles (“In this post I will describe…”, “Here's the
+  thing:”, “It's worth noting that”, “Let's dive in”), stacked transitions
+  (“Furthermore”, “Moreover”, “Additionally”), “In conclusion” summaries that
+  repeat the body, and dramatic one-line sign-offs (“And that changes
+  everything.”).
 - **Bold-lead bullet spam and decorative formatting.** In explanatory prose,
   avoid prefixing every bullet with a bold micro-label (`- **Scalability:** …`),
-  decorating headings or bullets with emojis, or chopping a short piece into
-  micro-headings and horizontal rules.
+  decorating headings or bullets with emojis, padding out thin points, or
+  over-structuring a short piece with micro-headings and horizontal rules.
 - **Template symmetry.** Giving every paragraph the same length or every
   subsection the same three-sentence template reads as mechanical. Let each
   section take the shape its content needs.
