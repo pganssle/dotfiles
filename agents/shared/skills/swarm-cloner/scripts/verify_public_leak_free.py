@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""Automated leak verification check for public/ trees in review corpora and skills.
+"""Automated leak verification check for public/ trees in code/doc review corpora and skills.
 
 Scans every file under a target public/ directory to guarantee ZERO internal
 changelist references, internal bug tracker URLs/IDs, internal monorepo paths,
-or proprietary project names leak into open-source distributions.
+corporate hostnames, or proprietary project names leak into open-source distributions.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import os
 from pathlib import Path
 import re
 import sys
-from typing import List, Sequence
 
 # Constructed via concatenation so this script file itself can reside inside
 # a scanned public/ directory without self-triggering literal substring matches.
-DEFAULT_FORBIDDEN_SUBSTRINGS: Sequence[str] = (
+DEFAULT_FORBIDDEN_SUBSTRINGS: tuple[str, ...] = (
     "c" + "l-",
     "c" + "l/",
     "goog" + "le3",
     "crit" + "ique",
     "smart_" + "buildings",
     "corp/" + "ml",
+    "corp." + "google.com",
     "g3" + "doc",
 )
 
@@ -31,9 +32,9 @@ INTERNAL_BUG_PATTERN = re.compile(r"\bb" + r"/\d+", re.IGNORECASE)
 INTERNAL_BUG_URL_PATTERN = re.compile(r"https?://(?:b|issues)" + r"/\d+", re.IGNORECASE)
 
 
-def check_file(filepath: Path, forbidden_substrings: Sequence[str]) -> List[str]:
+def check_file(filepath: Path, forbidden_substrings: Sequence[str]) -> list[str]:
     """Checks a single file for forbidden internal terms and bug tracker patterns."""
-    errors: List[str] = []
+    errors: list[str] = []
     try:
         content = filepath.read_text(encoding="utf-8")
     except UnicodeDecodeError:
@@ -59,12 +60,12 @@ def check_file(filepath: Path, forbidden_substrings: Sequence[str]) -> List[str]
     return errors
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Verify a public/ directory tree is 100% leak-free")
     parser.add_argument(
         "--public-dir",
         type=Path,
-         nargs="+",
+        nargs="+",
         default=[Path(__file__).resolve().parent.parent.parent],
         help="One or more public directory paths to scan",
     )
@@ -74,7 +75,7 @@ def main() -> None:
         default=[],
         help="Additional forbidden substring to scan for (may be specified multiple times)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     forbidden_terms = list(DEFAULT_FORBIDDEN_SUBSTRINGS) + list(args.forbidden_term)
     any_failed = False
@@ -87,7 +88,7 @@ def main() -> None:
 
         print(f"Scanning public tree at {pub_dir} for internal leaks...")
         total_files = 0
-        all_violations = []
+        all_violations: list[tuple[Path, list[str]]] = []
 
         for root, _, files in os.walk(pub_dir):
             for fname in sorted(files):
